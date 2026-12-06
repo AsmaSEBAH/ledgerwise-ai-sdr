@@ -1,0 +1,277 @@
+// Proves that every external service accepts our keys. One line per service:
+//   ✅ name: detail    or    ❌ name: reason
+// Secret values are never printed: keys only travel in request headers, and any error
+// text is scrubbed of known secrets before it is shown.
+import "./load-env";
+import { neon } from "@neondatabase/serverless";
+import { z } from "zod";
+
+const TIMEOUT_MS = 15_000;
+const CAL_API_VERSION_EVENT_TYPES = "2026-06-12"; // each Cal.com v2 endpoint has its own version
+
+type CheckResult = { ok: boolean; text: string };
+type Check = { name: string; run: () => Promise<CheckResult> };
+
+const ok = (text: string): CheckResult => ({ ok: true, text });
+const fail = (text: string): CheckResult => ({ ok: false, text });
+const notSet = (...names: string[]): CheckResult => fail(`not set (${names.join(", ")})`);
+
+// ---------- Keeping secrets out of the output ----------
+
+const SECRET_VARIABLES = [
+  "DATABASE_URL",
+  "DATABASE_URL_UNPOOLED",
+  "AUTH_SECRET",
+  "DEMO_USER_PASSWORD",
+  "MISTRAL_API_KEY",
+  "GOOGLE_GENERATIVE_AI_API_KEY",
+  "TAVILY_API_KEY",
+  "CAL_API_KEY",
+];
+
+function secretValues(): string[] {
+  const values: string[] = [];
+  for (const name of SECRET_VARIABLES) {
+    const value = process.env[name];
+    if (!value) continue;
+    values.push(value);
+    // A database URL also contains its password on its own.
+    if (name.startsWith("DATABASE_URL")) {
+      try {
+        const password = decodeURIComponent(new URL(value).password);
+        if (password) values.push(password);
+      } catch {
+        // Not a URL: the whole value is already hidden.
+      }
+    }
+  }
+  return values.filter((value) => value.length >= 6);
+}
+
+function hideSecrets(text: string): string {
+  let safe = text;
+  for (const value of secretValues()) safe = safe.split(value).join("[hidden]");
+  return safe;
+}
+
+// ---------- HTTP helpers ----------
+
+async function getJson(url: string, init: RequestInit = {}) {
+  const response = await fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  const text = await response.text();
+  let body: unknown = text;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    // Not JSON: keep the text.
+  }
+  return { status: response.status, body };
+}
+
+/** Pulls the short error message out of an API error response (each API words it differently). */
+function apiMessage(body: unknown): string | undefined {
+  if (typeof body === "string") return body;
+  if (!body || typeof body !== "object") return undefined;
+  const record = body as Record<string, unknown>;
+  for (const key of ["message", "error", "detail"]) {
+    const value = record[key];
+    if (typeof value === "string") return value;
+    const nested = apiMessage(value);
+    if (nested) return nested;
+  }
+  return undefined;
+}
+
+function httpFailure(status: number, body: unknown): CheckResult {
+  const message = apiMessage(body)?.replace(/\s+/g, " ").trim().slice(0, 160);
+  return fail(`HTTP ${status}${message ? ` — ${message}` : ""}`);
+}
+
+async function withTimeout<T>(work: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`no answer after ${TIMEOUT_MS / 1000} s`)), TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ---------- The checks ----------
+
+function neonCheck(variable: "DATABASE_URL" | "DATABASE_URL_UNPOOLED") {
+  return async (): Promise<CheckResult> => {
+    const url = process.env[variable];
+    if (!url) return notSet(variable);
+    const sql = neon(url);
+    const rows = await withTimeout(sql`select 1 as ok`);
+    return rows[0]?.ok === 1 ? ok("select 1 → 1") : fail("unexpected answer to select 1");
+  };
+}
+
+async function checkMistral(): Promise<CheckResult> {
+  const key = process.env.MISTRAL_API_KEY;
+  if (!key) return notSet("MISTRAL_API_KEY");
+  const { status, body } = await getJson("https://api.mistral.ai/v1/models", {
+    headers: { Authorization: `Bearer ${key}` },
+  });
+  if (status !== 200) return httpFailure(status, body);
+
+  const parsed = z
+    .object({
+      data: z.array(
+        z.object({
+          id: z.string(),
+          capabilities: z.object({ completion_chat: z.boolean().optional() }).optional(),
+        }),
+      ),
+    })
+    .parse(body);
+  // Only chat models matter for us (writing and classifying text).
+  const ids = [
+    ...new Set(parsed.data.filter((m) => m.capabilities?.completion_chat).map((m) => m.id)),
+  ].sort();
+  return ok(`${ids.length} chat models: ${ids.join(", ")}`);
+}
+
+async function checkGemini(): Promise<CheckResult> {
+  const key = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+  if (!key) return notSet("GOOGLE_GENERATIVE_AI_API_KEY");
+  const { status, body } = await getJson(
+    "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000",
+    { headers: { "x-goog-api-key": key } },
+  );
+  if (status !== 200) return httpFailure(status, body);
+
+  const parsed = z
+    .object({
+      models: z
+        .array(
+          z.object({
+            name: z.string(),
+            supportedGenerationMethods: z.array(z.string()).optional(),
+          }),
+        )
+        .default([]),
+    })
+    .parse(body);
+  const ids = parsed.models
+    .filter((m) => !m.supportedGenerationMethods || m.supportedGenerationMethods.includes("generateContent"))
+    .map((m) => m.name.replace(/^models\//, ""))
+    .filter((id) => id.includes("flash"))
+    // Skip special-purpose variants: we only need models that write text.
+    .filter((id) => !/(image|tts|audio|live|embedding)/.test(id))
+    .sort();
+  const lite = ids.filter((id) => id.includes("flash-lite"));
+  const flash = ids.filter((id) => !id.includes("flash-lite"));
+  if (ids.length === 0) return fail("the key works, but no Flash models are available to it");
+  return ok(`Flash: ${flash.join(", ") || "none"} · Flash-Lite: ${lite.join(", ") || "none"}`);
+}
+
+async function checkTavily(): Promise<CheckResult> {
+  const key = process.env.TAVILY_API_KEY;
+  if (!key) return notSet("TAVILY_API_KEY");
+  const { status, body } = await getJson("https://api.tavily.com/search", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      query: "Shopify brand hiring a finance manager",
+      search_depth: "basic",
+      max_results: 1,
+    }),
+  });
+  if (status !== 200) return httpFailure(status, body);
+
+  const parsed = z
+    .object({ results: z.array(z.unknown()), response_time: z.coerce.number().optional() })
+    .parse(body);
+  const seconds = parsed.response_time !== undefined ? ` in ${parsed.response_time.toFixed(2)} s` : "";
+  return ok(`basic search works (${parsed.results.length} result${seconds}, 1 credit used)`);
+}
+
+async function checkCal(): Promise<CheckResult> {
+  const key = process.env.CAL_API_KEY;
+  const eventTypeId = process.env.CAL_EVENT_TYPE_ID?.trim();
+  if (!key && !eventTypeId) return notSet("CAL_API_KEY", "CAL_EVENT_TYPE_ID");
+  if (!key) return notSet("CAL_API_KEY");
+  if (!eventTypeId) return notSet("CAL_EVENT_TYPE_ID");
+  const looksValid =
+    /^\d+$/.test(eventTypeId) || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(eventTypeId);
+  if (!looksValid) {
+    return fail(
+      "CAL_EVENT_TYPE_ID should be only the number at the end of app.cal.com/event-types/<ID>" +
+        (eventTypeId.includes("/") ? " (it looks like a full link)" : ""),
+    );
+  }
+  const { status, body } = await getJson(
+    `https://api.cal.com/v2/event-types/${encodeURIComponent(eventTypeId)}`,
+    { headers: { Authorization: `Bearer ${key}`, "cal-api-version": CAL_API_VERSION_EVENT_TYPES } },
+  );
+  if (status !== 200) return httpFailure(status, body);
+
+  const parsed = z
+    .object({ data: z.object({ title: z.string(), lengthInMinutes: z.number() }) })
+    .parse(body);
+  return ok(`event type "${parsed.data.title}", ${parsed.data.lengthInMinutes} minutes`);
+}
+
+const SERVICE_CHECKS: Check[] = [
+  { name: "Neon (app connection)", run: neonCheck("DATABASE_URL") },
+  { name: "Neon (direct connection, for schema changes)", run: neonCheck("DATABASE_URL_UNPOOLED") },
+  { name: "Mistral", run: checkMistral },
+  { name: "Google Gemini", run: checkGemini },
+  { name: "Tavily", run: checkTavily },
+  { name: "Cal.com", run: checkCal },
+];
+
+// Settings that are not API keys: only "set" or "not set" is ever shown.
+const isSet = (name: string) => async (): Promise<CheckResult> =>
+  process.env[name]?.trim() ? ok("set") : notSet(name);
+
+async function checkAuthSecret(): Promise<CheckResult> {
+  const secret = process.env.AUTH_SECRET;
+  if (!secret) return notSet("AUTH_SECRET");
+  return secret.length >= 32 ? ok("set (long enough)") : fail("too short: use at least 32 characters");
+}
+
+const SETTING_CHECKS: Check[] = [
+  { name: "AUTH_SECRET", run: checkAuthSecret },
+  { name: "DEMO_USER_EMAIL", run: isSet("DEMO_USER_EMAIL") },
+  { name: "DEMO_USER_PASSWORD", run: isSet("DEMO_USER_PASSWORD") },
+  { name: "DEMO_ATTENDEE_EMAIL", run: isSet("DEMO_ATTENDEE_EMAIL") },
+  { name: "CAL_USERNAME", run: isSet("CAL_USERNAME") },
+];
+
+async function runAll(checks: Check[]): Promise<number> {
+  // Run in parallel, print in a fixed order. A failing check never stops the others.
+  const results = await Promise.all(
+    checks.map((check) =>
+      check.run().catch((error: unknown) =>
+        fail(error instanceof Error ? error.message : String(error)),
+      ),
+    ),
+  );
+  let failures = 0;
+  checks.forEach((check, i) => {
+    const result = results[i];
+    if (!result.ok) failures += 1;
+    console.log(`${result.ok ? "✅" : "❌"} ${check.name}: ${hideSecrets(result.text)}`);
+  });
+  return failures;
+}
+
+async function main() {
+  console.log("External services (secret values are never printed)\n");
+  const serviceFailures = await runAll(SERVICE_CHECKS);
+  console.log("\nOther settings\n");
+  const settingFailures = await runAll(SETTING_CHECKS);
+
+  const total = SERVICE_CHECKS.length + SETTING_CHECKS.length;
+  const failures = serviceFailures + settingFailures;
+  console.log(`\n${total - failures} of ${total} checks passed.`);
+  process.exitCode = failures > 0 ? 1 : 0;
+}
+
+void main();
