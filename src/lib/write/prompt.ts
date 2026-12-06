@@ -47,7 +47,8 @@ You write the email in three parts. Code adds the greeting, the signature and th
    - Otherwise build the opening on ONE specific fact about what the company sells or where it sells. The store platform ("runs on Shopify") or "sells online" is not specific: every lead has that.
 2. "general": ONE sentence on why the situation in the opening matters for bookkeeping, as a general statement about brands, not about this company. It must talk about brands or businesses, must not name the company, and must not say "you" or "your".
    - It must be about the SAME situation as the opening. Never mention a retailer, wholesale, a channel, funding, hiring, expansion or growth unless the fact you cite is about it: right after a sentence about the company, "Brands that add a retailer..." reads as "you added a retailer".
-   - Examples: opening about a retailer -> "Brands that add a retailer often find month-end gets harder to close."; about funding -> "Brands that raise a round often find month-end needs more care."; about what they sell -> "Brands with a wide product range often find month-end takes longer to close."
+   - It must not describe the company either: no "wide range", "many products", "large", "growing" unless the cited fact says so.
+   - Examples (write your own; do not copy them): opening about a retailer -> "Brands that add a retailer often find month-end gets harder to close."; about funding -> "Brands that raise a round often find month-end needs more care."; about what they sell -> "For product brands, month-end usually means matching every sale, refund and payment fee to the bank."
 3. "offer": what Ledgerwise does, using ONLY the knowledge base's words, then ask whether a 30-minute intro call makes sense (fact K7). It must end with that question. Say nothing about the company here.
 
 evidenceIds: the id of every fact the opening uses (1 to 3, at least 1).

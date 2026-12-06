@@ -106,7 +106,10 @@ const SITUATION_WORDS = new Set(
     "retail retailer retailers wholesale wholesaler wholesalers distributor distributors amazon walmart costco marketplace marketplaces " +
     "channel channels raise raises raised raising funding funded fund investor investors investment round seed series " +
     "hire hires hired hiring recruit recruiting expand expands expanded expanding expansion international abroad country countries " +
-    "launch launches launched launching grow grows growing growth scale scales scaling"
+    "launch launches launched launching grow grows growing growth scale scales scaling " +
+    // Breadth and size are claims too: "Brands with a wide product range..." after a sentence about a
+    // company that sells ONE device says it has a wide range (found in the first full drafting run).
+    "wide broad range variety many multiple several numerous large big huge catalog catalogue skus sku"
   ).split(" "),
 );
 

@@ -49,7 +49,7 @@ describe("openingProblems: every word about the company comes from a cited fact"
 
 describe("generalSentenceProblem", () => {
   it("accepts a sentence about brands in general", () => {
-    expect(generalSentenceProblem("Brands with a wide product range often find month-end takes longer.", charCharms)).toBeNull();
+    expect(generalSentenceProblem("For product brands, month-end usually means matching every sale, refund and payment fee to the bank.", charCharms)).toBeNull();
     const retailFact = ["Hearth Candles sells its candles through retailers such as Whole Foods."];
     expect(generalSentenceProblem("Brands that add a retailer often find month-end gets harder.", charCharms, retailFact)).toBeNull();
   });
@@ -65,6 +65,14 @@ describe("generalSentenceProblem", () => {
       "Growing brands often find month-end gets harder.",
     ]) {
       expect(generalSentenceProblem(sentence, mindful, products), sentence).toContain("no cited fact");
+    }
+  });
+  // The real iRESTORE draft: one device in the fact, "a wide product range" in the general sentence.
+  it("refuses breadth or size (wide range, many, large) that no cited fact states", () => {
+    const iRestore = { name: "iRESTORE", domain: "irestore.com" };
+    const oneDevice = ["The company sells the iRESTORE Elite, a 500 diodes hair growth device."];
+    for (const sentence of ["Brands with a wide product range often find month-end takes longer to close.", "Brands with many products find month-end harder.", "Large brands often need more help."]) {
+      expect(generalSentenceProblem(sentence, iRestore, oneDevice), sentence).toContain("no cited fact");
     }
   });
   it("refuses a sentence about the prospect, a sentence without a general subject, or two sentences", () => {

@@ -179,6 +179,15 @@ describe("validateFirstEmail", () => {
     expect(byName(validateFirstEmail(byDomain, context), "mentions_company")?.passed).toBe(true);
   });
 
+  // The real Parasol Co. draft said "Parasol sells RashShield Diapers", as its own site does.
+  it("accepts the company's name without its legal ending (Co., Inc., LLC)", () => {
+    const parasol = { ...context, company: { name: "Parasol Co.", domain: "parasolco.com" } };
+    const draft = { ...good(), body: good().body.replace("Hearth Candles", "Parasol") };
+    expect(byName(validateFirstEmail(draft, parasol), "mentions_company")?.passed).toBe(true);
+    const other = { ...good(), body: good().body.replace("Hearth Candles", "your team") };
+    expect(byName(validateFirstEmail(other, parasol), "mentions_company")?.passed).toBe(false);
+  });
+
   it("refuses an email without the signature or without the stop line at the end", () => {
     const noStop = { ...good(), body: good().body.replace(STOP_LINE, "") };
     expect(byName(validateFirstEmail(noStop, context), "signature_and_stop_line")?.passed).toBe(false);

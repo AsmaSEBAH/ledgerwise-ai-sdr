@@ -121,7 +121,9 @@ function brandFromDomain(domain: string): string {
 function mentionsCompany(text: string, company: { name: string; domain: string }): boolean {
   const squash = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, "");
   const haystack = squash(text);
-  return [company.name, brandFromDomain(company.domain)].some((name) => squash(name).length >= 3 && haystack.includes(squash(name)));
+  // "Parasol Co." is "Parasol" on its own site: a legal ending is not part of the name people use.
+  const shortName = company.name.replace(/[\s,]+(?:co|company|inc|llc|ltd|corp)\.?$/i, "");
+  return [company.name, shortName, brandFromDomain(company.domain)].some((name) => squash(name).length >= 3 && haystack.includes(squash(name)));
 }
 
 export function validateFirstEmail(draft: DraftToCheck, context: DraftContext): CheckResult[] {
