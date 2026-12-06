@@ -9,16 +9,31 @@ describe("what fits", () => {
     expect(fitsProfile("not_a_fit")).toBe(false);
   });
 
-  it("ready for outreach = Strong or Good fit only (a Weak fit fits, but gets no first email)", () => {
-    expect(readyForOutreach("strong")).toBe(true);
-    expect(readyForOutreach("good")).toBe(true);
-    expect(readyForOutreach("weak")).toBe(false);
-    expect(readyForOutreach("not_a_fit")).toBe(false);
+  it("ready for outreach = Strong or Good fit AND a named contact", () => {
+    expect(readyForOutreach("strong", true)).toBe(true);
+    expect(readyForOutreach("good", true)).toBe(true);
+  });
+
+  it("a Strong or Good fit with nobody to write to is not ready (it stays a lower-priority fit)", () => {
+    expect(readyForOutreach("strong", false)).toBe(false);
+    expect(readyForOutreach("good", false)).toBe(false);
+    expect(fitsProfile("good")).toBe(true);
+  });
+
+  it("a Weak fit or a Not a fit is never ready, even with a named contact", () => {
+    expect(readyForOutreach("weak", true)).toBe(false);
+    expect(readyForOutreach("not_a_fit", true)).toBe(false);
+  });
+
+  it("does not ask for a why-now signal: the function does not even take one", () => {
+    expect(readyForOutreach.length).toBe(2); // tier and contact only
   });
 
   it("ready for outreach is always a subset of fits the profile", () => {
     for (const tier of ["strong", "good", "weak", "not_a_fit"] as const) {
-      if (readyForOutreach(tier)) expect(fitsProfile(tier)).toBe(true);
+      for (const contact of [true, false]) {
+        if (readyForOutreach(tier, contact)) expect(fitsProfile(tier)).toBe(true);
+      }
     }
   });
 

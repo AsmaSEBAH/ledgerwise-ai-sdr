@@ -17,6 +17,7 @@ import { reviewEmailAction } from "./actions";
 const CHECK_LABELS: Record<string, string> = {
   no_price: "No prices or money amounts",
   evidence: "Only verified facts",
+  specific_fact: "Uses a specific fact about the company",
   length: "Short enough",
   mentions_company: "Names the company",
   signature_and_stop_line: "Signed, with the stop line",

@@ -4,8 +4,12 @@ import { STOP_LINE } from "./validators";
 
 const context = {
   company: { name: "Hearth Candles", domain: "hearthcandles.com" },
-  verifiedEvidenceIds: [10],
-  evidenceText: new Map([[10, "Hearth Candles is hiring a Finance Manager."]]),
+  verifiedEvidenceIds: [10, 12],
+  specificEvidenceIds: [10],
+  evidenceText: new Map([
+    [10, "Hearth Candles is hiring a Finance Manager."],
+    [12, "Hearth Candles is based in Columbus, Ohio."],
+  ]),
 };
 
 const clean: ModelDraft = {
@@ -59,6 +63,24 @@ describe("produceDraft", () => {
     expect(result.ok).toBe(false);
     expect(result.attempts).toBe(2);
     expect(result.checks.find((check) => check.check === "no_price")?.passed).toBe(false);
+  });
+
+  it("regenerates ONCE when the draft cites only a fact that is not specific, and tells the model why", async () => {
+    const onlyLocation: ModelDraft = { ...clean, body: "Hearth Candles is based in Columbus, Ohio. Would a 30-minute call make sense?", evidenceIds: [12] };
+    const writer = fakeWriter(onlyLocation, clean);
+    const result = await produceDraft({ write: writer.write, firstName: null, context });
+    expect(result.ok).toBe(true);
+    expect(result.attempts).toBe(2);
+    expect(writer.problemsSeen[1]).toContain("specific fact");
+  });
+
+  it("sends it to a person when the second draft is still not built on a specific fact", async () => {
+    const onlyLocation: ModelDraft = { ...clean, body: "Hearth Candles is based in Columbus, Ohio. Would a 30-minute call make sense?", evidenceIds: [12] };
+    const writer = fakeWriter(onlyLocation, onlyLocation);
+    const result = await produceDraft({ write: writer.write, firstName: null, context });
+    expect(writer.calls).toBe(2);
+    expect(result.ok).toBe(false);
+    expect(result.checks.find((check) => check.check === "specific_fact")?.passed).toBe(false);
   });
 
   it("treats evidence from another company as a failure too", async () => {

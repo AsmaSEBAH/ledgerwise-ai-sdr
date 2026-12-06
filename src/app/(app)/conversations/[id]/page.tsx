@@ -23,7 +23,7 @@ export const maxDuration = 60;
 const AUTHOR_LABELS: Record<Exclude<ThreadMessage["author"], "prospect">, string> = {
   first_email: "First email, approved by you",
   assistant: "Assistant",
-  person: "You",
+  person: "You (Sam)",
 };
 
 export default async function ConversationPage(props: PageProps<"/conversations/[id]">) {
@@ -62,7 +62,7 @@ export default async function ConversationPage(props: PageProps<"/conversations/
       <div role="note" className="flex items-center gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-950">
         <FlaskConical className="size-5 shrink-0" aria-hidden />
         <p>
-          <span className="font-medium">Demo mode:</span> emails are stored, never delivered. Prospect replies come from the simulator below.
+          <span className="font-medium">Demo mode:</span> emails are stored, never delivered. Prospect replies come from the “Demo tools” panel at the bottom of this page.
         </p>
       </div>
 
@@ -108,13 +108,18 @@ export default async function ConversationPage(props: PageProps<"/conversations/
             )}
           </section>
 
-          <Card>
+          <Card className="border-primary/40">
             <CardHeader>
-              <CardTitle className="text-base">Reply yourself</CardTitle>
+              <div className="flex flex-wrap items-center gap-3">
+                <CardTitle className="text-base">You (Sam)</CardTitle>
+                <Badge variant="outline" className="border-primary/30 bg-accent text-accent-foreground">
+                  Email to the prospect
+                </Badge>
+              </div>
               <CardDescription>
                 {conversation.suggestion
                   ? "The assistant suggested the reply below. Read it, change it, then send. Nothing goes out until you press the button."
-                  : "Write your own reply. Sending it means you have this conversation: the assistant stays silent until you hand it back."}
+                  : "Write your own reply. It goes to the prospect as an email from Sam, and you take over: the assistant stays silent until you hand the conversation back."}
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -122,10 +127,10 @@ export default async function ConversationPage(props: PageProps<"/conversations/
                 <p className="text-sm text-muted-foreground">This person asked us to stop, so no reply can be sent.</p>
               ) : (
                 <form action={sendReplyAction.bind(null, threadId)} className="space-y-3">
-                  <Textarea name="body" defaultValue={conversation.suggestion?.body ?? ""} rows={8} aria-label="Your reply" className="text-sm leading-relaxed" required />
+                  <Textarea name="body" defaultValue={conversation.suggestion?.body ?? ""} rows={8} aria-label="Your reply, written as Sam" className="text-sm leading-relaxed" required />
                   <SubmitButton pendingText="Sending…">
                     <Send aria-hidden />
-                    Send reply
+                    Send as Sam
                   </SubmitButton>
                 </form>
               )}
@@ -154,26 +159,6 @@ export default async function ConversationPage(props: PageProps<"/conversations/
                   </SubmitButton>
                 </form>
               )}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Simulate a prospect reply</CardTitle>
-              <CardDescription>Demo only. Pick an example or type your own. It is handled exactly like a real reply and is marked “Simulated”.</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <form action={simulateReplyAction.bind(null, threadId)} className="space-y-3">
-                <div className="flex flex-wrap gap-2">
-                  {SIMULATOR_PRESETS.map((preset) => (
-                    <SubmitButton key={preset.key} name="preset" value={preset.key} variant="outline" size="sm" formNoValidate pendingText="Working…">
-                      {preset.label}
-                    </SubmitButton>
-                  ))}
-                </div>
-                <Textarea name="text" rows={3} placeholder="Or write what the prospect says…" aria-label="Message from the prospect" className="text-sm" />
-                <SubmitButton pendingText="The assistant is reading it… (about 10 seconds)">Send as the prospect</SubmitButton>
-              </form>
             </CardContent>
           </Card>
 
@@ -216,6 +201,43 @@ export default async function ConversationPage(props: PageProps<"/conversations/
           </Card>
         </aside>
       </div>
+
+      {/* Clearly apart from the box above: it plays the PROSPECT, and nothing here is a real email. */}
+      <section aria-labelledby="demo-tools-title" className="space-y-4 rounded-xl border-2 border-dashed border-sky-300 bg-sky-50/60 p-5">
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-3">
+            <FlaskConical className="size-5 text-sky-900" aria-hidden />
+            <h2 id="demo-tools-title" className="text-base font-semibold">
+              Demo tools
+            </h2>
+            <Badge variant="outline" className="border-sky-300 bg-white text-sky-900">
+              Demo only
+            </Badge>
+          </div>
+          <p className="max-w-3xl text-sm text-sky-950">
+            Pretend to be the prospect, to see how the assistant reacts. Nothing here is a real email and nothing is sent to anyone. The message is
+            handled exactly like a real reply, and it is marked “Simulated”. To write to the prospect yourself, use the “You (Sam)” box above.
+          </p>
+        </div>
+        <form action={simulateReplyAction.bind(null, threadId)} className="space-y-3">
+          <div className="flex flex-wrap gap-2">
+            {SIMULATOR_PRESETS.map((preset) => (
+              <SubmitButton key={preset.key} name="preset" value={preset.key} variant="outline" size="sm" formNoValidate pendingText="Working…">
+                {preset.label}
+              </SubmitButton>
+            ))}
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="simulated-text" className="text-sm font-medium">
+              Prospect (simulated)
+            </label>
+            <Textarea id="simulated-text" name="text" rows={3} placeholder="Or write what the prospect says…" className="bg-white text-sm" />
+          </div>
+          <SubmitButton variant="outline" pendingText="The assistant is reading it… (about 10 seconds)">
+            Send as the prospect (simulated)
+          </SubmitButton>
+        </form>
+      </section>
     </>
   );
 }

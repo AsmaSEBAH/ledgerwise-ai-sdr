@@ -78,10 +78,14 @@ describe("small helpers", () => {
 
 const context: DraftContext = {
   company: { name: "Hearth Candles", domain: "hearthcandles.com" },
-  verifiedEvidenceIds: [10, 11],
+  verifiedEvidenceIds: [10, 11, 12],
+  // 10 is a confirmed why-now fact and 11 is about where they sell: both are specific. 12 is only
+  // where the company is based, which is not specific enough on its own.
+  specificEvidenceIds: [10, 11],
   evidenceText: new Map([
     [10, "Hearth Candles is hiring a Finance Manager. We are hiring a Finance Manager for our team of 12."],
     [11, "Hearth Candles launched in 40 Target stores in 2026."],
+    [12, "Hearth Candles is based in Columbus, Ohio."],
   ]),
   checkNumbers: true,
 };
@@ -115,6 +119,45 @@ describe("validateFirstEmail", () => {
 
   it("refuses a draft that cites no evidence at all", () => {
     expect(byName(validateFirstEmail({ ...good(), evidenceIds: [] }, context), "evidence")?.passed).toBe(false);
+  });
+
+  describe("the specific fact (a reason to write now is not required, a specific fact is)", () => {
+    const noWhyNow = { ...context, specificEvidenceIds: [11] }; // only a "where they sell" fact is specific
+
+    it("accepts an email built on a fact about where the company sells, with no why-now signal at all", () => {
+      const result = byName(validateFirstEmail({ ...good(), evidenceIds: [11] }, noWhyNow), "specific_fact");
+      expect(result?.passed).toBe(true);
+    });
+
+    it("refuses an email that cites only a fact that is not specific (where the company is based)", () => {
+      const result = byName(validateFirstEmail({ ...good(), evidenceIds: [12] }, noWhyNow), "specific_fact");
+      expect(result?.passed).toBe(false);
+      expect(result?.detail).toContain("specific fact");
+    });
+
+    it("does not let an unconfirmed why-now fact (here fact 10) stand in for the specific fact", () => {
+      const result = byName(validateFirstEmail({ ...good(), evidenceIds: [10, 12] }, noWhyNow), "specific_fact");
+      expect(result?.passed).toBe(false);
+    });
+
+    it("accepts the email when one of several cited facts is specific", () => {
+      expect(byName(validateFirstEmail({ ...good(), evidenceIds: [12, 11] }, noWhyNow), "specific_fact")?.passed).toBe(true);
+    });
+
+    it("accepts a confirmed why-now fact as the specific fact", () => {
+      expect(byName(validateFirstEmail({ ...good(), evidenceIds: [10] }, context), "specific_fact")?.passed).toBe(true);
+    });
+
+    it("says nothing extra when no fact is cited at all: the evidence check already refuses it", () => {
+      const results = validateFirstEmail({ ...good(), evidenceIds: [] }, context);
+      expect(byName(results, "specific_fact")).toBeUndefined();
+      expect(byName(results, "evidence")?.passed).toBe(false);
+    });
+
+    it("also applies to an email a person edited (the cited facts are the ones saved with the draft)", () => {
+      const edited = validateFirstEmail({ ...good(), evidenceIds: [12] }, { ...noWhyNow, checkNumbers: false });
+      expect(byName(edited, "specific_fact")?.passed).toBe(false);
+    });
   });
 
   it("refuses an email of 150 words or more, and accepts one just under", () => {

@@ -3,7 +3,7 @@ import { and, asc, count, desc, eq, gte, inArray } from "drizzle-orm";
 import { requireSession } from "@/lib/auth/session";
 import { getDb } from "@/lib/db";
 import { bookings, companies, contacts, emails, events, messages, threads } from "@/lib/db/schema";
-import { conversationState, STATE_ORDER, type ConversationState } from "./present";
+import { conversationState, newestFirst, type ConversationState } from "./present";
 
 // Everything the conversation pages, the Calls page and the Today page read.
 
@@ -38,8 +38,9 @@ export async function listConversations(): Promise<ConversationRow[]> {
     .orderBy(asc(messages.id));
   for (const message of all) latest.set(message.threadId, message);
 
-  return rows
-    .map<ConversationRow>(({ thread, contact, company }) => ({
+  // Newest first. "What needs me?" is answered by the status filter and by the Today page, not by the order.
+  return newestFirst(
+    rows.map<ConversationRow>(({ thread, contact, company }) => ({
       id: thread.id,
       companyId: company.id,
       companyName: company.name,
@@ -49,8 +50,8 @@ export async function listConversations(): Promise<ConversationRow[]> {
       statusReason: thread.statusReason,
       lastMessageAt: thread.lastMessageAt,
       lastMessage: latest.get(thread.id) ?? null,
-    }))
-    .sort((a, b) => STATE_ORDER.indexOf(a.state.key) - STATE_ORDER.indexOf(b.state.key) || (b.lastMessageAt?.getTime() ?? 0) - (a.lastMessageAt?.getTime() ?? 0));
+    })),
+  );
 }
 
 export type ThreadMessage = {

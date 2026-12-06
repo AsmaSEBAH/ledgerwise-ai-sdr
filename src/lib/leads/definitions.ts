@@ -6,9 +6,12 @@
 //
 //   Fits the profile    = Strong, Good or Weak fit. A failed requirement (not in the US, does not
 //                         sell online, too big) always makes the tier "Not a fit".
-//   Ready for outreach  = Strong or Good fit. Only these get a first email.
-//   Weak fit            = fits, but with little else going for it: usually no reason to write now,
-//                         or no decision maker found yet.
+//   Ready for outreach  = Strong or Good fit AND a named contact with a verified source (there must
+//                         be someone to write to). Only these get a first email. A "why now" signal
+//                         is NOT required: without one, the email uses another specific verified
+//                         fact (see src/lib/write/specific.ts).
+//   Lower priority      = fits the profile but is not ready: a Weak fit, or a Strong or Good fit
+//                         with no named contact yet.
 import type { Tier } from "@/lib/qualify/score";
 import { isQualified } from "@/lib/qualify/score";
 
@@ -16,8 +19,9 @@ export function fitsProfile(tier: Tier): boolean {
   return tier !== "not_a_fit";
 }
 
-export function readyForOutreach(tier: Tier): boolean {
-  return isQualified(tier);
+/** `hasNamedContact`: see contacts.ts (the same rule, in SQL, is used by the Leads lists). */
+export function readyForOutreach(tier: Tier, hasNamedContact: boolean): boolean {
+  return isQualified(tier) && hasNamedContact;
 }
 
 /** A lead that fits the profile but whose location or online store the assistant could not confirm. */
@@ -31,13 +35,13 @@ export const LEAD_TABS: { tab: LeadTab; label: string; line: string; emptyTitle:
   {
     tab: "ready",
     label: "Ready for outreach",
-    line: "Strong or Good fits. The assistant writes a first email for each one, and nothing is sent until you approve it.",
+    line: "Strong or Good fits with a named contact. The assistant writes a first email for each one, and nothing is sent until you approve it.",
     emptyTitle: "No leads are ready for outreach yet",
   },
   {
     tab: "lower",
     label: "Fits (lower priority)",
-    line: "They match Ledgerwise's profile but score lower, usually because there is no reason to write now or no decision maker is named yet. No email is written for them.",
+    line: "They match Ledgerwise's profile but are not ready for outreach: they score lower, or no decision maker is named yet. No email is written for them.",
     emptyTitle: "No lower-priority fits",
   },
   {

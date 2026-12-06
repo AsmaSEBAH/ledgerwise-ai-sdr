@@ -8,11 +8,14 @@ import { sandboxAddress } from "@/lib/email/addresses";
 import { findSuppression } from "@/lib/email/suppression";
 import { logEvent } from "@/lib/events";
 import { loadKb } from "@/lib/kb";
+import { companiesWithNamedContact } from "@/lib/leads/contacts";
+import { readyForOutreach } from "@/lib/leads/definitions";
 import { isQualified } from "@/lib/qualify/score";
 import { rolePriority } from "@/lib/research/people";
 import { firstNameOf } from "./compose";
 import { buildDraftPrompt, DRAFT_INSTRUCTIONS, selectEvidence, type EvidenceForPrompt } from "./prompt";
 import { produceDraft } from "./produce";
+import { specificEvidenceIds, whyNowEvidenceIds } from "./specific";
 
 const draftSchema = z.object({
   subject: z.string(),
@@ -28,7 +31,10 @@ export type DraftOutcome =
 /** Statuses of a first email that still count: the lead already has a draft or an email. */
 const LIVE_STATUSES = ["pending_review", "needs_human", "approved", "sent"] as const;
 
-/** Qualified leads that have no first email yet (the ones `npm run draft` writes for), best score first. */
+/**
+ * Leads that are ready for outreach (Strong or Good fit, with a named contact) and have no first
+ * email yet: the ones `npm run draft` writes for, best score first.
+ */
 export async function companiesNeedingDraft(): Promise<{ id: number; name: string }[]> {
   const db = getDb();
   const rows = await db
@@ -44,7 +50,8 @@ export async function companiesNeedingDraft(): Promise<{ id: number; name: strin
     .innerJoin(contacts, eq(contacts.id, emails.contactId))
     .where(eq(emails.kind, "first_email"));
   const done = new Set(drafted.map((row) => row.companyId));
-  return rows.filter((row) => isQualified(row.tier) && !done.has(row.id));
+  const withContact = await companiesWithNamedContact();
+  return rows.filter((row) => readyForOutreach(row.tier, withContact.has(row.id)) && !done.has(row.id));
 }
 
 /** The best contact backed by a verified quote, or null. */
@@ -58,28 +65,10 @@ async function bestVerifiedContact(companyId: number) {
 }
 
 /**
- * Threads and emails need a contact row. When no person is named, we use one "team" contact per
- * company. It has no verified quote, so it never appears as a decision maker anywhere.
- */
-async function teamContact(company: { id: number; name: string }) {
-  const db = getDb();
-  const name = `${company.name} team`;
-  const [existing] = await db
-    .select({ id: contacts.id, name: contacts.name, title: contacts.title, email: contacts.email })
-    .from(contacts)
-    .where(and(eq(contacts.companyId, company.id), eq(contacts.name, name)))
-    .limit(1);
-  if (existing) return existing;
-  const [created] = await db
-    .insert(contacts)
-    .values({ companyId: company.id, name })
-    .returning({ id: contacts.id, name: contacts.name, title: contacts.title, email: contacts.email });
-  return created;
-}
-
-/**
- * Writes the first email for one qualified lead and saves it for review.
+ * Writes the first email for one lead that is ready for outreach and saves it for review.
  * Only verified evidence goes to the model; code checks the draft before a person ever sees it.
+ * It needs a named contact (someone to write to) and a specific fact about the company; a reason
+ * to write now is NOT required (see specific.ts).
  */
 export async function draftFirstEmail(companyId: number, options: { force?: boolean; deadlineAt?: number } = {}): Promise<DraftOutcome> {
   const db = getDb();
@@ -101,8 +90,9 @@ export async function draftFirstEmail(companyId: number, options: { force?: bool
     return { status: "skipped", reason: "This lead already has an email waiting or sent." };
   }
 
-  const named = await bestVerifiedContact(companyId);
-  const contact = named ?? (await teamContact(company));
+  // Nobody to write to: no email. (It used to go to a generic "team" address; the rule is now a named contact.)
+  const contact = await bestVerifiedContact(companyId);
+  if (!contact) return { status: "skipped", reason: "No decision maker is named for this company yet, so there is nobody to write to." };
   const toEmail = sandboxAddress(contact, company.domain);
 
   // Never write to someone who asked us to stop.
@@ -123,16 +113,25 @@ export async function draftFirstEmail(companyId: number, options: { force?: bool
     .where(and(eq(evidence.companyId, companyId), eq(evidence.verified, true)));
   if (evidenceRows.length === 0) return { status: "skipped", reason: "There are no verified facts to write from." };
 
+  // A confirmed reason to write now (hiring, funding, new channel) is used when there is one. Either
+  // way the email must rest on a specific fact: what the company sells, or where it sells.
+  const whyNowIds = whyNowEvidenceIds(evidenceRows, qualification.criteria);
+  const specificIds = specificEvidenceIds(evidenceRows, qualification.criteria);
+  if (specificIds.length === 0) {
+    return { status: "skipped", reason: "There is no specific fact about what the company sells or where it sells, so there is nothing concrete to write from." };
+  }
+
   const kb = loadKb();
-  const selected: EvidenceForPrompt[] = selectEvidence(evidenceRows);
+  const selected: EvidenceForPrompt[] = selectEvidence(evidenceRows, whyNowIds);
   const today = new Date().toISOString().slice(0, 10);
 
   const produced = await produceDraft({
-    firstName: named ? firstNameOf(named.name) : null,
+    firstName: firstNameOf(contact.name),
     context: {
       company: { name: company.name, domain: company.domain },
       // The model sees `selected`, but any verified fact of this company is a valid citation.
       verifiedEvidenceIds: evidenceRows.map((row) => row.id),
+      specificEvidenceIds: specificIds,
       evidenceText: new Map(evidenceRows.map((row) => [row.id, `${row.fact} ${row.quote}`])),
     },
     write: (problems) =>
@@ -143,8 +142,9 @@ export async function draftFirstEmail(companyId: number, options: { force?: bool
         prompt: buildDraftPrompt({
           companyName: company.name,
           domain: company.domain,
-          contact: named ? { name: named.name, role: named.title } : null,
+          contact: { name: contact.name, role: contact.title },
           evidence: selected,
+          whyNowIds,
           knowledgeBase: kb.raw,
           today,
           problemsToFix: problems,

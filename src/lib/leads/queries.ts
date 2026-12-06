@@ -5,6 +5,7 @@ import { getDb } from "@/lib/db";
 import { companies, contacts, evidence, qualifications, sourcePages, type CriterionJudgment } from "@/lib/db/schema";
 import { rolePriority } from "@/lib/research/people";
 import type { Tier } from "@/lib/qualify/score";
+import { hasNamedContact } from "./contacts";
 import type { LeadTab } from "./definitions";
 import { checkWarnings, whyNowChips } from "./present";
 
@@ -28,13 +29,14 @@ export type LeadRow = {
 };
 
 // The definitions are in ./definitions.ts. In SQL:
-//   ready for outreach = Strong or Good fit; lower priority = Weak fit;
+//   ready for outreach = Strong or Good fit AND a named contact (see ./contacts.ts);
 //   fits the profile = anything except Not a fit (a failed requirement is always Not a fit);
+//   lower priority = fits the profile but is not ready (a Weak fit, or no named contact yet);
 //   needs a check = fits the profile and a requirement (location, sells online) is not confirmed.
-const READY = inArray(qualifications.tier, ["strong", "good"]);
-const LOWER = eq(qualifications.tier, "weak");
 const NOT_A_FIT = eq(qualifications.tier, "not_a_fit");
 const FITS = ne(qualifications.tier, "not_a_fit");
+const READY: SQL = sql`(${inArray(qualifications.tier, ["strong", "good"])} and ${hasNamedContact})`;
+const LOWER: SQL = sql`(${FITS} and not ${READY})`;
 
 function tabFilter(tab: LeadTab): SQL | undefined {
   if (tab === "ready") return READY;

@@ -94,7 +94,7 @@ export default async function TodayPage() {
               icon={Building2}
               label="Ready for outreach"
               count={counts.ready}
-              text="Strong or Good fits. The assistant writes a first email for each one."
+              text="Strong or Good fits with a named contact. The assistant writes a first email for each one."
               href="/leads"
               linkText="See them"
               emptyText="No leads are ready yet."

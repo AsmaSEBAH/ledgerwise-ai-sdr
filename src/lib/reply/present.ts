@@ -21,8 +21,37 @@ export function conversationState(status: (typeof THREAD_STATUSES)[number], mode
   return mode === "human" ? STATES.yours : STATES.agent;
 }
 
-/** Sort order of the list: what needs a person first. */
+/** The order the status filters are listed in: what needs a person first. */
 export const STATE_ORDER: ConversationState["key"][] = ["needs_you", "yours", "agent", "booked", "stopped", "closed"];
+
+export type StatusFilter = "all" | ConversationState["key"];
+
+/** The filter chips of the Conversations list: "All", then one per status, in STATE_ORDER. */
+export const STATUS_FILTERS: { key: StatusFilter; label: string }[] = [
+  { key: "all", label: "All" },
+  ...STATE_ORDER.map((key) => ({ key, label: STATES[key].label })),
+];
+
+/** Reads ?status= from the address bar. Anything unknown means "All" (the address is typed by a person, so never trust it). */
+export function readStatusFilter(value: unknown): StatusFilter {
+  return STATUS_FILTERS.find((filter) => filter.key === value)?.key ?? "all";
+}
+
+export function filterByStatus<T extends { state: { key: ConversationState["key"] } }>(rows: T[], filter: StatusFilter): T[] {
+  return filter === "all" ? rows : rows.filter((row) => row.state.key === filter);
+}
+
+/** How many conversations each chip would show, including "All". */
+export function countByStatus(rows: { state: { key: ConversationState["key"] } }[]): Record<StatusFilter, number> {
+  const counts: Record<StatusFilter, number> = { all: rows.length, needs_you: 0, yours: 0, agent: 0, booked: 0, stopped: 0, closed: 0 };
+  for (const row of rows) counts[row.state.key] += 1;
+  return counts;
+}
+
+/** Newest conversation first (its last message decides). One with no message yet goes last. */
+export function newestFirst<T extends { id: number; lastMessageAt: Date | null }>(rows: T[]): T[] {
+  return [...rows].sort((a, b) => (b.lastMessageAt?.getTime() ?? 0) - (a.lastMessageAt?.getTime() ?? 0) || b.id - a.id);
+}
 
 /** One-click prospect replies for the simulator. The server maps the key to the text: the browser never supplies it. */
 export const SIMULATOR_PRESETS = [

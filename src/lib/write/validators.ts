@@ -74,6 +74,11 @@ export type DraftContext = {
   company: { name: string; domain: string };
   /** IDs of THIS company's verified evidence: the only ones a draft may cite. */
   verifiedEvidenceIds: number[];
+  /**
+   * IDs of the verified facts that count as "specific": what the company sells, where it sells, or
+   * a confirmed why-now fact (see specific.ts). An email must cite at least one of them.
+   */
+  specificEvidenceIds: number[];
   /** The fact and quote of every verified evidence row, by ID (for the "no invented numbers" check). */
   evidenceText: Map<number, string>;
   /**
@@ -112,6 +117,21 @@ export function validateFirstEmail(draft: DraftToCheck, context: DraftContext): 
         ? { check: "evidence", passed: false, detail: `It cites facts that are not verified facts of this company (IDs ${foreign.join(", ")}).` }
         : { check: "evidence", passed: true },
   );
+
+  // A reason to write now is not required, but the email must rest on a specific fact about the
+  // company. Without this, a draft could cite only "based in Ohio" and say nothing real.
+  if (cited.length > 0) {
+    const specific = new Set(context.specificEvidenceIds);
+    results.push(
+      cited.some((id) => specific.has(id))
+        ? { check: "specific_fact", passed: true }
+        : {
+            check: "specific_fact",
+            passed: false,
+            detail: "The email must use a specific fact about what the company sells or where it sells (or a confirmed reason to write now), not only its location, size or team.",
+          },
+    );
+  }
 
   const words = wordCount(draft.body);
   results.push(

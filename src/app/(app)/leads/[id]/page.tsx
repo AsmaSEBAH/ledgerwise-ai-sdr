@@ -18,6 +18,7 @@ import {
   VERDICT_LABELS,
   whyNowChips,
 } from "@/lib/leads/present";
+import { readyForOutreach } from "@/lib/leads/definitions";
 import { getLead, type EvidenceItem, type LeadDetail } from "@/lib/leads/queries";
 import { readFlash } from "@/lib/flash";
 import { emailStateOfLead } from "@/lib/write/queries";
@@ -106,7 +107,11 @@ export default async function LeadPage(props: PageProps<"/leads/[id]">) {
   const lead = await getLead(leadId);
   if (!lead) notFound();
 
-  const emailState = isQualified(lead.tier) ? await emailStateOfLead(lead.id) : null;
+  // Ready for outreach = Strong or Good fit AND a named contact. A Strong or Good fit with nobody to
+  // write to gets an explanation instead of a "Write email" button.
+  const ready = readyForOutreach(lead.tier, lead.contacts.length > 0);
+  const noContactYet = isQualified(lead.tier) && !ready;
+  const emailState = ready ? await emailStateOfLead(lead.id) : null;
   const flash = await readFlash("lead");
   const leadFlash = flash?.ref === lead.id ? flash : null;
   const points = sumPoints(lead.criteria);
@@ -184,6 +189,18 @@ export default async function LeadPage(props: PageProps<"/leads/[id]">) {
                 ) : null}
               </>
             )}
+          </CardContent>
+        </Card>
+      ) : noContactYet ? (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">First email</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className="text-sm text-muted-foreground">
+              This company fits the profile, but no decision maker is named yet, so there is nobody to write to. No email is written until a
+              founder, owner, COO or finance lead is found with a source.
+            </p>
           </CardContent>
         </Card>
       ) : null}
