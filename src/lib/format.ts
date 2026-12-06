@@ -26,3 +26,18 @@ const NEW_YORK_DAY = new Intl.DateTimeFormat("en-US", {
 export function formatDay(date: Date): string {
   return NEW_YORK_DAY.format(date);
 }
+
+const NEW_YORK_CALL = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/New_York",
+  weekday: "long",
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+/** "Tuesday, Dec 8 at 11:00 AM ET": how a call time is written to a prospect (always New York time). */
+export function formatCallTime(date: Date): string {
+  const parts = Object.fromEntries(NEW_YORK_CALL.formatToParts(date).map((part) => [part.type, part.value]));
+  return `${parts.weekday}, ${parts.month} ${parts.day} at ${parts.hour}:${parts.minute} ${parts.dayPeriod} ET`;
+}

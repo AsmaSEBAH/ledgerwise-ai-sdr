@@ -237,6 +237,8 @@ export const threads = pgTable(
     mode: text("mode", { enum: THREAD_MODES }).notNull().default("agent"),
     status: text("status", { enum: THREAD_STATUSES }).notNull().default("open"),
     statusReason: text("status_reason"), // plain-English why, shown in the UI
+    // The call times offered to the prospect (ISO, UTC), in the order offered, so "the second one" can be booked
+    offeredSlots: jsonb("offered_slots").$type<string[]>().notNull().default([]),
     lastMessageAt: timestamp("last_message_at", { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

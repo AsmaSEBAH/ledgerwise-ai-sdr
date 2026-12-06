@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatDay, formatNewYork } from "./format";
+import { formatCallTime, formatDay, formatNewYork } from "./format";
 
 describe("formatNewYork", () => {
   it("shows UTC times in New York time with the zone label (winter: EST, UTC-5)", () => {
@@ -18,5 +18,15 @@ describe("formatNewYork", () => {
 describe("formatDay", () => {
   it("shows only the date, in New York", () => {
     expect(formatDay(new Date("2026-03-10T12:00:00Z"))).toBe("Mar 10, 2026");
+  });
+});
+
+describe("formatCallTime", () => {
+  it("writes a call time for a prospect in New York time", () => {
+    expect(formatCallTime(new Date("2026-12-08T16:00:00Z"))).toBe("Tuesday, Dec 8 at 11:00 AM ET");
+  });
+
+  it("uses the New York date, not the UTC date", () => {
+    expect(formatCallTime(new Date("2026-12-09T01:30:00Z"))).toBe("Tuesday, Dec 8 at 8:30 PM ET");
   });
 });
