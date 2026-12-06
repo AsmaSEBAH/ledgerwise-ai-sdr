@@ -51,9 +51,11 @@ export const CANDIDATE_STATUSES = ["new", "done", "skipped", "failed"] as const;
 export const FETCH_METHODS = ["tavily_extract", "tavily_search", "direct"] as const;
 export const TAVILY_ENDPOINTS = ["search", "extract"] as const;
 export const EMAIL_KINDS = ["first_email", "reply"] as const;
-export const EMAIL_STATUSES = ["pending_review", "approved", "rejected", "sent", "cancelled"] as const;
+// needs_human: the assistant could not write a draft that passes the checks; a person fixes or rejects it.
+export const EMAIL_STATUSES = ["pending_review", "needs_human", "approved", "rejected", "sent", "cancelled"] as const;
 export const THREAD_MODES = ["agent", "human"] as const;
-export const THREAD_STATUSES = ["open", "needs_human", "booked", "closed"] as const;
+// stopped: the contact asked us to stop; nothing is ever sent to them again.
+export const THREAD_STATUSES = ["open", "needs_human", "booked", "stopped", "closed"] as const;
 export const MESSAGE_DIRECTIONS = ["inbound", "outbound"] as const;
 export const BOOKING_STATUSES = ["confirmed", "cancelled"] as const;
 export const SUPPRESSION_KINDS = ["email", "domain"] as const;

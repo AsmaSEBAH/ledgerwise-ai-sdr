@@ -19,11 +19,17 @@ import {
   whyNowChips,
 } from "@/lib/leads/present";
 import { getLead, type EvidenceItem, type LeadDetail } from "@/lib/leads/queries";
+import { readFlash } from "@/lib/flash";
+import { emailStateOfLead } from "@/lib/write/queries";
 import { CRITERIA, WHY_NOW_CAP, type CriterionKey } from "@/lib/qualify/rubric";
-import { sumPoints } from "@/lib/qualify/score";
+import { isQualified, sumPoints } from "@/lib/qualify/score";
 import { cn } from "@/lib/utils";
+import { WriteEmailButton } from "./write-email-button";
 
 export const metadata: Metadata = { title: "Lead" };
+
+// "Write email" calls the AI, which can take a while.
+export const maxDuration = 60;
 
 const VERDICT_STYLES: Record<CriterionJudgment["verdict"], string> = {
   yes: "border-emerald-200 bg-emerald-50 text-emerald-800",
@@ -100,6 +106,9 @@ export default async function LeadPage(props: PageProps<"/leads/[id]">) {
   const lead = await getLead(leadId);
   if (!lead) notFound();
 
+  const emailState = isQualified(lead.tier) ? await emailStateOfLead(lead.id) : null;
+  const flash = await readFlash("lead");
+  const leadFlash = flash?.ref === lead.id ? flash : null;
   const points = sumPoints(lead.criteria);
   const chips = whyNowChips(lead.criteria);
   const whyNow = lead.criteria.filter((item) => CRITERIA[item.criterion as CriterionKey]?.whyNow && item.verdict === "yes");
@@ -140,6 +149,44 @@ export default async function LeadPage(props: PageProps<"/leads/[id]">) {
         </a>
         <p className="max-w-3xl text-muted-foreground">{lead.summary}</p>
       </div>
+
+      {emailState ? (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">First email</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {emailState === "waiting" ? (
+              <p className="text-sm">
+                An email for this lead is waiting for your review.{" "}
+                <Link href="/review" className="font-medium text-primary underline-offset-4 hover:underline">
+                  Open Emails to review
+                </Link>
+              </p>
+            ) : emailState === "sent" ? (
+              <p className="text-sm text-muted-foreground">
+                The first email was sent (demo mode: stored, never delivered). See{" "}
+                <Link href="/conversations" className="font-medium text-primary underline-offset-4 hover:underline">
+                  Conversations
+                </Link>
+                .
+              </p>
+            ) : (
+              <>
+                <p className="text-sm text-muted-foreground">
+                  The assistant writes a short email from the verified facts above. You read and approve it before anything is sent.
+                </p>
+                <WriteEmailButton companyId={lead.id} label={emailState === "rejected" ? "Write a new email" : "Write email"} />
+                {leadFlash ? (
+                  <p role="status" className="text-sm text-destructive">
+                    {leadFlash.message}
+                  </p>
+                ) : null}
+              </>
+            )}
+          </CardContent>
+        </Card>
+      ) : null}
 
       {lead.needsReview ? (
         <div role="note" className="flex gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950">

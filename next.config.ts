@@ -1,7 +1,11 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  // The approved Ledgerwise knowledge base is read from disk at run time (src/lib/kb), so it must be
+  // shipped with the server code on Vercel.
+  outputFileTracingIncludes: {
+    "/*": ["./docs/ledgerwise-kb.md"],
+  },
   turbopack: {
     rules: {
       "*.css": {

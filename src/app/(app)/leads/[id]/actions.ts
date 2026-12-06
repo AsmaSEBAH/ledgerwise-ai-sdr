@@ -1,0 +1,28 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { requireSession } from "@/lib/auth/session";
+import { setFlash } from "@/lib/flash";
+import { draftFirstEmail } from "@/lib/write/draft";
+
+/** The "Write email" button on a lead's page. Ends with a redirect (see src/lib/flash.ts). */
+export async function writeEmailAction(companyId: number): Promise<void> {
+  await requireSession(); // server actions can be called directly, so check again here
+  let problem: string | null = null;
+  try {
+    const outcome = await draftFirstEmail(companyId, { force: true });
+    if (outcome.status === "skipped") problem = outcome.reason;
+  } catch (error) {
+    console.error("Writing an email failed:", error instanceof Error ? error.message : error);
+    problem = "The assistant could not write the email right now (the AI service is busy). Please try again in a minute.";
+  }
+
+  if (problem) {
+    await setFlash({ scope: "lead", ref: companyId, ok: false, message: problem });
+    redirect(`/leads/${companyId}`);
+  }
+  revalidatePath("/review");
+  revalidatePath("/");
+  redirect("/review?notice=drafted");
+}

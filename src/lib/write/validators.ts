@@ -1,0 +1,158 @@
+// The checks that every draft and every reply must pass BEFORE it can be shown for approval or
+// sent. Pure functions: no database, no model. This is where the Ledgerwise rules are enforced in
+// code, whatever the prompt said.
+import type { CheckResult } from "@/lib/db/schema";
+
+// ---------- Rule: never quote a price ----------
+
+// Each pattern catches one way of stating a price. The list is deliberately strict: a false alarm
+// only means "regenerate, or ask a person", while a missed price breaks a Ledgerwise rule.
+// The bare word "pricing" is allowed on purpose: "pricing is covered on the intro call" is the
+// honest answer to a price question.
+const PRICE_PATTERNS: { pattern: RegExp; what: string }[] = [
+  { pattern: /[$€£¥₹]/, what: "a currency symbol" },
+  { pattern: /\b(?:usd|eur|gbp|cad|aud)\b/i, what: "a currency code" },
+  { pattern: /\b(?:dollars?|euros?|bucks?|cents?)\b/i, what: "an amount of money" },
+  // Only "per": "Every month, Ledgerwise categorizes transactions" (fact K5) is not a price.
+  { pattern: /\bper\s+(?:month|mo|year|yr|annum|hour|hr)\b/i, what: '"per month" or similar' },
+  { pattern: /\d[\d,.]*\s?k?\s*(?:a|an)\s+(?:month|mo|year|yr|hour)\b/i, what: 'an amount "a month"' },
+  { pattern: /\/\s?(?:mo|month|yr|year|hr|hour)\b/i, what: '"/mo" or similar' },
+  { pattern: /\b(?:pricing|prices?|rates?|fees?|packages?|plans?)\s+(?:starts?|starting|begins?|beginning|ranges?|ranging|from|typically|usually|averages?)\b/i, what: "a statement of what pricing starts at" },
+  { pattern: /\b(?:starts?|starting|begins?)\s+(?:at|from)\b/i, what: '"starting at"' },
+  { pattern: /\bcost(?:s|ing)?\b/i, what: 'the word "cost"' },
+  { pattern: /\b(?:flat[- ]fee|retainer|discounts?|promo(?:tion)?\s+code|free of charge|no charge|for free|free trial|price[- ]match|cheaper|cheapest|more expensive|less expensive|inexpensive|affordable|budget)\b/i, what: "a pricing claim or comparison" },
+  { pattern: /\d\s?%\s*(?:off|discount|less|cheaper)\b/i, what: "a percentage discount" },
+];
+
+/** The first price statement found in the text, or null. */
+export function findPriceMention(text: string): { what: string; excerpt: string } | null {
+  for (const { pattern, what } of PRICE_PATTERNS) {
+    const match = pattern.exec(text);
+    if (match) return { what, excerpt: match[0].trim() };
+  }
+  return null;
+}
+
+export function noPriceCheck(text: string): CheckResult {
+  const found = findPriceMention(text);
+  return found
+    ? { check: "no_price", passed: false, detail: `Mentions ${found.what} ("${found.excerpt}"). Ledgerwise never quotes a price.` }
+    : { check: "no_price", passed: true };
+}
+
+// ---------- Small helpers ----------
+
+export function wordCount(text: string): number {
+  return text.trim().split(/\s+/).filter(Boolean).length;
+}
+
+/** Numbers as written in a text, without thousands separators: "$5,000" gives "5000". */
+export function numbersIn(text: string): string[] {
+  return (text.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((value) => value.replace(/,/g, "").replace(/\.$/, ""));
+}
+
+// ---------- The first email ----------
+
+export const SENDER_NAME = "Sam Carter";
+export const SIGNATURE = "Sam Carter, Ledgerwise";
+export const STOP_LINE = "If this isn't relevant, just reply 'stop' and I won't email again.";
+
+/** The email is refused above this many words. The model is asked for much less (see the prompt). */
+export const MAX_EMAIL_WORDS = 150;
+
+/** "30" is allowed because the knowledge base offers a 30-minute intro call. */
+const NUMBERS_ALLOWED_WITHOUT_EVIDENCE = new Set(["30"]);
+
+export type DraftToCheck = {
+  subject: string;
+  /** The final email, as a person will read it: greeting, text, signature and stop line. */
+  body: string;
+  evidenceIds: number[];
+};
+
+export type DraftContext = {
+  company: { name: string; domain: string };
+  /** IDs of THIS company's verified evidence: the only ones a draft may cite. */
+  verifiedEvidenceIds: number[];
+  /** The fact and quote of every verified evidence row, by ID (for the "no invented numbers" check). */
+  evidenceText: Map<number, string>;
+  /**
+   * Only for a draft written by the model: its numbers must come from the evidence it cites. A
+   * person who edits the text is responsible for their own words, so this check is skipped then.
+   */
+  checkNumbers: boolean;
+  /** The text the model wrote (without the greeting, signature and stop line), for the numbers check. */
+  modelText?: string;
+};
+
+/** The brand's name as it appears in its address: "hearthcandles" for hearthcandles.com. */
+function brandFromDomain(domain: string): string {
+  return domain.split(".").slice(0, -1).join(".");
+}
+
+function mentionsCompany(text: string, company: { name: string; domain: string }): boolean {
+  const squash = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const haystack = squash(text);
+  return [company.name, brandFromDomain(company.domain)].some((name) => squash(name).length >= 3 && haystack.includes(squash(name)));
+}
+
+export function validateFirstEmail(draft: DraftToCheck, context: DraftContext): CheckResult[] {
+  const results: CheckResult[] = [];
+  const all = `${draft.subject}\n${draft.body}`;
+
+  results.push(noPriceCheck(all));
+
+  const allowed = new Set(context.verifiedEvidenceIds);
+  const cited = [...new Set(draft.evidenceIds)];
+  const foreign = cited.filter((id) => !allowed.has(id));
+  results.push(
+    cited.length === 0
+      ? { check: "evidence", passed: false, detail: "The email cites no verified fact about the company." }
+      : foreign.length > 0
+        ? { check: "evidence", passed: false, detail: `It cites facts that are not verified facts of this company (IDs ${foreign.join(", ")}).` }
+        : { check: "evidence", passed: true },
+  );
+
+  const words = wordCount(draft.body);
+  results.push(
+    words >= MAX_EMAIL_WORDS
+      ? { check: "length", passed: false, detail: `The email has ${words} words; it must be under ${MAX_EMAIL_WORDS}.` }
+      : { check: "length", passed: true },
+  );
+
+  results.push(
+    mentionsCompany(draft.body, context.company)
+      ? { check: "mentions_company", passed: true }
+      : { check: "mentions_company", passed: false, detail: `The email never names ${context.company.name}.` },
+  );
+
+  const trimmed = draft.body.trim();
+  const closing = trimmed.endsWith(STOP_LINE) && trimmed.includes(SIGNATURE);
+  results.push(
+    closing
+      ? { check: "signature_and_stop_line", passed: true }
+      : { check: "signature_and_stop_line", passed: false, detail: `The email must be signed "${SIGNATURE}" and end with the stop line.` },
+  );
+
+  if (context.checkNumbers) {
+    const evidenceNumbers = new Set(cited.flatMap((id) => numbersIn(context.evidenceText.get(id) ?? "")));
+    const invented = [...new Set(numbersIn(context.modelText ?? draft.body))].filter(
+      (value) => !evidenceNumbers.has(value) && !NUMBERS_ALLOWED_WITHOUT_EVIDENCE.has(value),
+    );
+    results.push(
+      invented.length > 0
+        ? { check: "no_invented_numbers", passed: false, detail: `It uses ${invented.map((v) => `"${v}"`).join(", ")}, which none of the cited facts say.` }
+        : { check: "no_invented_numbers", passed: true },
+    );
+  }
+  return results;
+}
+
+export const failedChecks = (results: CheckResult[]): CheckResult[] => results.filter((result) => !result.passed);
+
+/** One plain sentence per failed check, used to tell the model what to fix. */
+export function problemsText(results: CheckResult[]): string {
+  return failedChecks(results)
+    .map((result) => result.detail ?? result.check)
+    .join(" ");
+}
