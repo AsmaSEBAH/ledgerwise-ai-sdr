@@ -33,6 +33,7 @@ describe("findHandoffTopic", () => {
     ["Who are your other clients? Can I talk to a reference?", "references or client names"], ["Can we get a discount?", "a discount"],
     ["Is your service SOC 2 compliant?", "security or compliance"], ["Our lawyer wants to read the contract", "a contract"],
     ["Do you offer fractional CFO services?", "CFO or advisory work"], ["I'm unhappy with how this went", "a complaint"],
+    ["How did you get my email address?", "where their details came from"], ["Who gave you my number?", "where their details came from"],
   ])("%s → %s", (text, topic) => expect(findHandoffTopic(text)).toBe(topic));
 
   it.each(["What exactly do you do?", "Do you work with brands that sell on Shopify and Amazon?", "We already have an accountant.", "Bad timing, we're slammed with Q4."])(

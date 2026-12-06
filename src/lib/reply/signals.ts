@@ -52,6 +52,8 @@ const HANDOFF_TOPICS: { pattern: RegExp; what: string }[] = [
   { pattern: /\b(?:security|compliance|compliant|soc\s?2|encrypt\w*|privacy|data\s+protection|audit(?:s|ed)?)\b/, what: "security or compliance" },
   { pattern: /\b(?:legal|lawyer|attorney|lawsuit|sue)\b/, what: "a legal question" },
   { pattern: /\b(?:complain\w*|complaint|unhappy|disappointed|angry|terrible|unacceptable)\b/, what: "a complaint" },
+  // Where we got their details is a privacy question: a person answers it.
+  { pattern: /\b(?:how|where)\s+did\s+you\s+(?:get|find|obtain)\s+(?:my|our|this)\b|\bwho\s+gave\s+you\s+(?:my|our)\b/, what: "where their details came from" },
 ];
 
 /** The "always hand to a human" topic in the message, in plain English, or null. */

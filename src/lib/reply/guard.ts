@@ -17,7 +17,12 @@ const STOP_PATTERNS: { pattern: RegExp; what: string }[] = [
   { pattern: /\bnot\s+(?:really\s+|at\s+all\s+|currently\s+|that\s+)?interested\b/, what: '"not interested"' },
   { pattern: /\bno\s+interest\b/, what: '"no interest"' },
   { pattern: /\bno,?\s+thank\s?(?:you|s)\b/, what: '"no thanks"' },
-  { pattern: /\b(?:do\s*n['’]?t|do\s+not|please\s+do\s+not|never)\s+(?:\w+\s+)?(?:email|e-mail|contact|message|write|call|text|reach|send|bother)\b/, what: '"don\'t email me"' },
+  { pattern: /\b(?:do\s*n['’]?t|do\s+not|please\s+do\s+not|never)\s+(?:\w+\s+)?(?:email|e-mail|contact|message|write|call|text|reach|send|bother|follow|ping|bug|pester|nag|solicit|disturb|chase|keep\s+(?:email|contact|messag|writ|call|send))/, what: '"don\'t email me"' },
+  { pattern: /\b(?:do\s*n['’]?t|do\s+not)\s+want\s+(?:any\s+|more\s+|to\s+receive\s+)*(?:e-?mails?|messages?|contact|calls?|follow[\s-]?ups?)\b/, what: '"I don\'t want emails"' },
+  { pattern: /\b(?:not|never)\s+(?:want\s+to\s+)?hear\s+from\s+(?:you|us|anyone)\b/, what: '"don\'t contact me"' },
+  { pattern: /\bno\s+(?:further|more)\s+(?:contact|communications?|outreach|correspondence)\b/, what: '"no further contact"' },
+  // "Delete it" / "remove it" in answer to a cold email means: erase my details.
+  { pattern: /\b(?:delete|erase|purge|remove)\s+(?:it|this|that|them|these|those|all|everything)\b/, what: '"delete my details"' },
   { pattern: /\bno\s+more\s+(?:e-?mails?|messages?|follow[\s-]?ups?|outreach)\b/, what: '"no more emails"' },
   { pattern: /\bleave\s+(?:me|us)\s+alone\b/, what: '"leave me alone"' },
   { pattern: /\bspam(?:my|ming)?\b/, what: '"spam"' },

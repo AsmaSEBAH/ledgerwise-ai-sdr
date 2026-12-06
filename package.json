@@ -17,7 +17,8 @@
     "check:keys": "tsx scripts/check-keys.ts",
     "research": "tsx --conditions=react-server scripts/research.ts",
     "draft": "tsx --conditions=react-server scripts/draft.ts",
-    "smoke": "tsx --conditions=react-server scripts/smoke.ts"
+    "smoke": "tsx --conditions=react-server scripts/smoke.ts",
+    "eval": "tsx --conditions=react-server scripts/eval.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.133",

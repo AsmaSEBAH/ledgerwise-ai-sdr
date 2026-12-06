@@ -1,0 +1,20 @@
+[
+  {
+    "at": "2026-12-06 14:59 UTC",
+    "correct": 26,
+    "total": 26,
+    "accuracy": 1,
+    "violations": 0,
+    "attempts": 39,
+    "costUsd": 0.010921949999999998
+  },
+  {
+    "at": "2026-12-06 15:05 UTC",
+    "correct": 26,
+    "total": 26,
+    "accuracy": 1,
+    "violations": 0,
+    "attempts": 38,
+    "costUsd": 0.01112965
+  }
+]

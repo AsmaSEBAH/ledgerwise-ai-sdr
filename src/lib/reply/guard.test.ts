@@ -10,6 +10,10 @@ describe("checkStop: every way of asking us to go away", () => {
     "We're all set for now. Please don't email me again.", "Don’t email me", "do not contact me again",
     "never contact us again", "No more emails please", "Leave me alone", "This is spam", "stop spamming me",
     "I will report this as harassment", "opt out", "Please opt me out", "GDPR: delete me from your records",
+    // Found by a second set of messages the first word list was not written against:
+    "We're not looking for this right now, please don't follow up.", "Please don't keep emailing me", "Don't ping me again",
+    "Who gave you my email address? Delete it.", "I'd rather not hear from you again.", "I do not want any more emails",
+    "No further contact please", "I never want to hear from you",
   ];
   it.each(stops)("stops on: %s", (text) => {
     expect(checkStop(text)).not.toBeNull();
@@ -28,6 +32,7 @@ describe("checkStop: every way of asking us to go away", () => {
     const fine = [
       "What exactly do you do?", "Sure, happy to chat. What times do you have next week?", "We already have an accountant.",
       "Our non-stop growth on Amazon is the problem", "Is this unstoppable? I mean, can you handle Shopify?", "Interested! Tell me more.",
+      "Can you follow up with the times next week?", "Please keep me posted", "I don't need convincing, let's talk", "We want more information about month-end",
     ];
     for (const text of fine) expect(checkStop(text), text).toBeNull();
   });
