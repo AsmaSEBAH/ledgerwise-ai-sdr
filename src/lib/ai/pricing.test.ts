@@ -16,6 +16,14 @@ describe("estimateCostUsd", () => {
     expect(estimateCostUsd("gemini-3.6-flash", 1_000_000, 1_000_000, FROM_2027)).toBeCloseTo(9);
   });
 
+  it("prices the Flash-Lite models and Groq's gpt-oss-120b at their own list prices", () => {
+    expect(estimateCostUsd("gemini-3.5-flash-lite", 1_000_000, 1_000_000, BEFORE_2027)).toBeCloseTo(2.8); // 0.30 + 2.50
+    expect(estimateCostUsd("gemini-3.1-flash-lite", 1_000_000, 1_000_000, BEFORE_2027)).toBeCloseTo(1.75); // 0.25 + 1.50
+    expect(estimateCostUsd("openai/gpt-oss-120b", 1_000_000, 1_000_000, BEFORE_2027)).toBeCloseTo(1.04); // 0.33 + 0.71
+    // Flash-Lite prices do not change in 2027.
+    expect(priceFor("gemini-3.1-flash-lite", FROM_2027)?.inputPerMillion).toBe(0.25);
+  });
+
   it("uses the documented Large 4 stand-in price for Mistral", () => {
     expect(estimateCostUsd("mistral-medium-latest", 1_000_000, 1_000_000, BEFORE_2027)).toBeCloseTo(2.8);
   });

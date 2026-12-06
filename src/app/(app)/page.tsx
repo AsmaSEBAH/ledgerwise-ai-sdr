@@ -32,7 +32,7 @@ export default async function TodayPage() {
             </CardHeader>
             <CardContent>
               <p className="text-sm text-muted-foreground">
-                Strong or Good fit, with their location and online store confirmed.
+                Strong or Good fit, with no requirement that failed.
               </p>
               <Link
                 href="/leads"
@@ -54,7 +54,7 @@ export default async function TodayPage() {
             </CardHeader>
             <CardContent>
               <p className="text-sm text-muted-foreground">
-                Promising companies where the assistant could not confirm a basic fact. A quick look decides.
+                Qualified companies where the assistant could not confirm a basic fact, such as their location. A quick look decides.
               </p>
               {counts.review > 0 ? (
                 <Link

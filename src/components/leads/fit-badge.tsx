@@ -13,11 +13,17 @@ export function FitBadge({ tier, className }: { tier: Tier; className?: string }
   );
 }
 
-export function NeedsReviewBadge() {
+/** One amber badge per unconfirmed gate, for example "Check location". */
+export function CheckBadges({ checks }: { checks: string[] }) {
+  if (checks.length === 0) return null;
   return (
-    <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-900">
-      <CircleAlert aria-hidden data-icon="inline-start" />
-      Needs review
-    </Badge>
+    <div className="flex flex-wrap gap-1.5">
+      {checks.map((text) => (
+        <Badge key={text} variant="outline" className="border-amber-300 bg-amber-50 text-amber-900">
+          <CircleAlert aria-hidden data-icon="inline-start" />
+          {text}
+        </Badge>
+      ))}
+    </div>
   );
 }

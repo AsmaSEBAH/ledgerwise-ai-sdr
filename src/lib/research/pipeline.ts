@@ -6,7 +6,7 @@ import { qualifyCompany } from "@/lib/qualify/qualify-company";
 import { TIER_LABELS } from "@/lib/qualify/rubric";
 import { hideSecrets } from "@/lib/secrets";
 import { isBlockedDomain, normalizeDomain } from "./domain";
-import { companyNames, extractEvidence, extractPeople, type CompanyRef } from "./evidence";
+import { companyNames, extractEvidence, extractLocation, extractPeople, hasVerifiedLocation, type CompanyRef } from "./evidence";
 import { mentionsCompany } from "./excerpt";
 import { fetchDirect } from "./fetch-page";
 import { loadAboutPage, loadHomepage, loadPage, savePage, type LoadedPage, type PageKind } from "./pages";
@@ -67,9 +67,9 @@ async function checkShopify(company: CompanyRef, origin: string, html: string | 
   return true;
 }
 
-/** Up to 4 pages from a "<brand> founder" search, kept only when they mention the company. */
-async function founderSearchPages(company: CompanyRef): Promise<LoadedPage[]> {
-  const hits = await tavilySearch({ query: `${company.name} founder`, maxResults: 5, rawText: true });
+/** Up to 4 pages from one web search, kept only when they mention the company. */
+async function searchPages(company: CompanyRef, query: string): Promise<LoadedPage[]> {
+  const hits = await tavilySearch({ query, maxResults: 5, rawText: true });
   const pages: LoadedPage[] = [];
   for (const hit of hits) {
     const text = hit.rawContent?.trim() || hit.content.trim();
@@ -138,9 +138,17 @@ export async function researchCompany(company: Company, source: SourceInfo, log:
 
   const [anyContact] = await db.select({ id: contacts.id }).from(contacts).where(eq(contacts.companyId, company.id)).limit(1);
   if (!anyContact) {
-    const extra = await founderSearchPages(ref);
+    const extra = await searchPages(ref, `${company.name} founder`);
     log(`    no decision maker on the site: searched "${company.name} founder" (${extra.length} useful page${extra.length === 1 ? "" : "s"})`);
     await extractPeople(ref, extra);
+  }
+
+  // Many small brands never say on their site where they are based. The US gate needs it, so when
+  // it is still unknown we do ONE web search and read it with the same quote check.
+  if (!(await hasVerifiedLocation(company.id))) {
+    const extra = await searchPages(ref, `${company.name} headquarters based in`);
+    const found = await extractLocation(ref, extra);
+    log(`    location not on the site: searched "${company.name} headquarters based in" (${extra.length} useful page${extra.length === 1 ? "" : "s"}, ${found.verified} verified fact${found.verified === 1 ? "" : "s"})`);
   }
 
   const result = await qualifyCompany(ref);

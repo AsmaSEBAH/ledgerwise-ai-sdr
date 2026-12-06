@@ -49,7 +49,7 @@ const log = (line: string) => console.log(line);
 function describe(report: CompanyReport): string {
   if (report.status === "skipped") return `skipped: ${report.note}`;
   if (report.status === "failed") return `FAILED: ${report.note}`;
-  const flag = report.needsReview ? " · needs review" : "";
+  const flag = report.needsReview ? " · check a gate" : "";
   return `${TIER_LABELS[report.tier!]} ${report.score}/100${flag} · ${report.verified} verified, ${report.rejected} rejected`;
 }
 
@@ -82,8 +82,8 @@ async function allTimeCounts() {
   return {
     candidates: candidateCount.n,
     researched: companyCount.n,
-    qualified: tiers.filter((row) => isQualified(row.tier, row.needsReview)).length,
-    needsReview: tiers.filter((row) => row.needsReview).length,
+    qualified: tiers.filter((row) => isQualified(row.tier)).length,
+    needsReview: tiers.filter((row) => isQualified(row.tier) && row.needsReview).length,
   };
 }
 
@@ -160,8 +160,8 @@ async function main() {
       `${reports.filter((r) => r.status === "skipped").length} skipped`,
   );
   console.log(
-    `  Qualified (Strong or Good fit, gates confirmed): ${finished.filter((r) => isQualified(r.tier!, r.needsReview!)).length}` +
-      ` · needs review: ${finished.filter((r) => r.needsReview).length}`,
+    `  Qualified (Strong or Good fit, no failed gate): ${finished.filter((r) => isQualified(r.tier!)).length}` +
+      ` · of those, a gate to check: ${finished.filter((r) => isQualified(r.tier!) && r.needsReview).length}`,
   );
   console.log(`  Quotes: ${sum0(finished, "verified")} verified, ${sum0(finished, "rejected")} rejected (never shown)`);
   console.log(
@@ -175,7 +175,7 @@ async function main() {
   for (const row of usage) {
     console.log(`    ${row.model}: ${row.calls} calls (${row.failed} failed), ${row.inputTokens} in / ${row.outputTokens} out, $${row.cost.toFixed(4)}`);
   }
-  console.log(`\nAll time: ${totals.researched} companies researched, ${totals.qualified} qualified, ${totals.needsReview} need review`);
+  console.log(`\nAll time: ${totals.researched} companies researched, ${totals.qualified} qualified (${totals.needsReview} with a gate to check)`);
 
   if (reports.some((report) => report.status !== "skipped")) {
     console.log("\nCompanies");

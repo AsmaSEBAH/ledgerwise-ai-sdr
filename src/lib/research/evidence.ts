@@ -1,5 +1,5 @@
 import "server-only";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { generateStructured } from "@/lib/ai/generate";
 import { untrustedBlock } from "@/lib/ai/untrusted";
@@ -42,6 +42,16 @@ const extractionSchema = z.object({
 });
 
 const peopleSchema = z.object({ people: z.array(personSchema) });
+
+const locationSchema = z.object({
+  facts: z.array(
+    z.object({
+      fact: z.string().describe("One plain-English sentence saying where the company is based"),
+      quote: z.string().describe("Exact text copied from the page"),
+      page: z.string().describe("Label of the page the quote comes from, e.g. P1"),
+    }),
+  ),
+});
 
 export type CompanyRef = { id: number; name: string; domain: string };
 
@@ -90,6 +100,16 @@ Only people of THIS company: pages may mention people from other companies, and 
 ${QUOTE_RULES}
 
 At most 5 people. Return an empty list if no page names one.`;
+}
+
+function locationInstructions(company: CompanyRef): string {
+  return `You look for ONE thing about the company "${company.name}" (website ${company.domain}): where it is based (headquarters, main office or main operations: city, state or country).
+
+Only the place of THIS company. Pages may be about other companies, or about a different business that shares the name: ignore those. The quote must show the place AND tie it to this company (for example "based in", "headquartered in", "our studio in", an address).
+
+${QUOTE_RULES}
+
+At most 3 facts. Return an empty list if no page says where the company is based.`;
 }
 
 /** Names the company goes by on a page: its name, and its domain without the ending ("hearthcandles"). */
@@ -244,6 +264,37 @@ export async function extractEvidence(
     contactsAdded: people.contactsAdded,
     otherCompany: null,
   };
+}
+
+/** Whether we already have a verified fact about where the company is based. */
+export async function hasVerifiedLocation(companyId: number): Promise<boolean> {
+  const rows = await getDb()
+    .select({ id: evidence.id })
+    .from(evidence)
+    .where(and(eq(evidence.companyId, companyId), eq(evidence.category, "location"), eq(evidence.verified, true)))
+    .limit(1);
+  return rows.length > 0;
+}
+
+/**
+ * A location-only pass over extra pages (used when the website never says where the company is
+ * based). The facts go through the same quote check as every other fact.
+ */
+export async function extractLocation(company: CompanyRef, pages: LoadedPage[]): Promise<{ verified: number; rejected: number }> {
+  if (pages.length === 0) return { verified: 0, rejected: 0 };
+  const labeled = labelPages(pages);
+  const answer = await generateStructured({
+    purpose: "extract_location",
+    schema: locationSchema,
+    instructions: locationInstructions(company),
+    prompt: pagesPrompt(company, labeled),
+    companyId: company.id,
+  });
+  return saveFacts(
+    company,
+    labeled,
+    answer.facts.map((item) => ({ ...item, category: "location" as const })),
+  );
 }
 
 /** A second, people-only pass over extra pages (used when the first pass found no decision maker). */

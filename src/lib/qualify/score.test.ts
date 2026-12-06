@@ -45,14 +45,14 @@ describe("gates", () => {
     expect(result.summary).toBe("Not a fit: does not appear to be based in the US and does not appear to sell online.");
   });
 
-  it("an unknown gate raises the Needs review flag but keeps the tier", () => {
+  it("an unknown gate raises the check flag but keeps the tier, and the lead still counts as qualified", () => {
     const result = computeQualification(
       input({ us_based: "unknown", sells_online: "yes", sells_direct_online: "yes", size_fits: "yes", hiring_finance_ops: "yes", recent_funding: "yes" }, { contact: CONTACT }),
     );
     expect(result.tier).toBe("strong");
     expect(result.needsReview).toBe(true);
     expect(result.summary).toContain("A person should check: based in the us");
-    expect(isQualified(result.tier, result.needsReview)).toBe(false);
+    expect(isQualified(result.tier)).toBe(true);
   });
 
   it("does not flag a lead that is already Not a fit just because a gate is unknown", () => {
@@ -258,11 +258,29 @@ describe("Shopify check", () => {
 });
 
 describe("isQualified", () => {
-  it("is true only for Strong or Good fit with both gates confirmed", () => {
-    expect(isQualified("strong", false)).toBe(true);
-    expect(isQualified("good", false)).toBe(true);
-    expect(isQualified("good", true)).toBe(false);
-    expect(isQualified("weak", false)).toBe(false);
-    expect(isQualified("not_a_fit", false)).toBe(false);
+  it("is true for Strong or Good fit, whether or not a gate still needs a check", () => {
+    expect(isQualified("strong")).toBe(true);
+    expect(isQualified("good")).toBe(true);
+    expect(isQualified("weak")).toBe(false);
+    expect(isQualified("not_a_fit")).toBe(false);
+  });
+
+  it("is false for a lead with a FAILED gate, however high its score", () => {
+    const result = computeQualification(
+      input(
+        { ...GATES_YES, us_based: "no", sells_direct_online: "yes", size_fits: "yes", hiring_finance_ops: "yes", recent_funding: "yes" },
+        { contact: CONTACT },
+      ),
+    );
+    expect(result.score).toBeGreaterThanOrEqual(70);
+    expect(isQualified(result.tier)).toBe(false);
+  });
+
+  it("is true for a good score with an UNKNOWN location (the 'Check location' case)", () => {
+    const result = computeQualification(
+      input({ us_based: "unknown", sells_online: "yes", sells_direct_online: "yes", size_fits: "yes", hiring_finance_ops: "yes" }, { contact: CONTACT }),
+    );
+    expect(result.needsReview).toBe(true);
+    expect(isQualified(result.tier)).toBe(true);
   });
 });

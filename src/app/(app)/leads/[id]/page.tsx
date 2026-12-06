@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, CircleAlert, ExternalLink } from "lucide-react";
-import { FitBadge, NeedsReviewBadge } from "@/components/leads/fit-badge";
+import { CheckBadges, FitBadge } from "@/components/leads/fit-badge";
 import { SourceQuote } from "@/components/leads/source-quote";
 import { WhyNowChips } from "@/components/leads/why-now-chips";
 import { Badge } from "@/components/ui/badge";
@@ -12,6 +12,7 @@ import { formatNewYork } from "@/lib/format";
 import {
   CATEGORY_LABELS,
   CATEGORY_ORDER,
+  checkWarnings,
   criterionLabel,
   isGate,
   VERDICT_LABELS,
@@ -103,6 +104,7 @@ export default async function LeadPage(props: PageProps<"/leads/[id]">) {
   const chips = whyNowChips(lead.criteria);
   const whyNow = lead.criteria.filter((item) => CRITERIA[item.criterion as CriterionKey]?.whyNow && item.verdict === "yes");
   const unclearGates = lead.criteria.filter((item) => isGate(item.criterion) && item.verdict === "unknown");
+  const checks = checkWarnings(lead.criteria);
   const contact = lead.contacts[0];
   const groups = CATEGORY_ORDER.map((category) => ({
     category,
@@ -124,7 +126,7 @@ export default async function LeadPage(props: PageProps<"/leads/[id]">) {
           <h1 className="text-2xl font-semibold tracking-tight">{lead.name}</h1>
           <FitBadge tier={lead.tier} />
           <span className="text-sm tabular-nums text-muted-foreground">{lead.score}/100</span>
-          {lead.needsReview ? <NeedsReviewBadge /> : null}
+          <CheckBadges checks={checks} />
         </div>
         <a
           href={lead.websiteUrl ?? `https://${lead.domain}`}
@@ -143,11 +145,12 @@ export default async function LeadPage(props: PageProps<"/leads/[id]">) {
         <div role="note" className="flex gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950">
           <CircleAlert className="mt-0.5 size-5 shrink-0" aria-hidden />
           <div className="space-y-1 text-sm">
-            <p className="font-medium">Please check this lead before reaching out</p>
+            <p className="font-medium">Please check this lead before approving an email</p>
             <p>
               The assistant could not confirm:{" "}
-              {unclearGates.map((item) => criterionLabel(item.criterion).toLowerCase()).join(" and ")}. Look at the
-              company&apos;s website, then decide. It stays out of the Qualified list until then.
+              {unclearGates.map((item) => criterionLabel(item.criterion).toLowerCase()).join(" and ")}. The lead still
+              counts as qualified, and the email review screen shows the same warning. Look at the company&apos;s
+              website, then decide.
             </p>
           </div>
         </div>

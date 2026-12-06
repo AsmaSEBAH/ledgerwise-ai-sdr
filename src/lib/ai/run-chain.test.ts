@@ -92,6 +92,17 @@ describe("rateLimitOf", () => {
     expect(rateLimitOf(error)).toEqual({ daily: false, waitMs: 9_000 });
   });
 
+  it("reads Groq's wording: seconds, milliseconds, minutes, and daily limits", () => {
+    const groq = (text: string) => Object.assign(new Error(text), { statusCode: 429 });
+    const perMinute = "Rate limit reached for model `openai/gpt-oss-120b` on tokens per minute (TPM): Limit 8000, Used 7800, Requested 1200.";
+    expect(rateLimitOf(groq(`${perMinute} Please try again in 3.75s.`))).toEqual({ daily: false, waitMs: 3_750 });
+    expect(rateLimitOf(groq(`${perMinute} Please try again in 450ms.`))).toEqual({ daily: false, waitMs: 450 });
+    expect(rateLimitOf(groq("Rate limit reached on tokens per day (TPD): Limit 200000. Please try again in 14m22.5s."))).toEqual({
+      daily: true,
+      waitMs: 862_500,
+    });
+  });
+
   it("uses a default wait when the provider gives none, and ignores errors that are not a 429", () => {
     expect(rateLimitOf(httpError(429))).toEqual({ daily: false, waitMs: DEFAULT_RATE_LIMIT_WAIT_MS });
     expect(rateLimitOf(httpError(500))).toBeNull();

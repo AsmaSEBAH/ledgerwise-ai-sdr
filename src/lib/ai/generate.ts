@@ -4,13 +4,16 @@ import type { z } from "zod";
 import { getDb } from "@/lib/db";
 import { llmCalls } from "@/lib/db/schema";
 import { hideSecrets } from "@/lib/secrets";
-import { getLanguageModel, getModelChain } from "./models";
+import { getLanguageModel, getModelChain, type TaskSize } from "./models";
 import { mistralSpacer } from "./mistral-queue";
 import { estimateCostUsd } from "./pricing";
 import { runWithFallback, type AttemptRecord, type ModelRef } from "./run-chain";
 import { UNTRUSTED_RULE } from "./untrusted";
 
 const REQUEST_TIMEOUT_MS = 90_000;
+
+/** Where each attempt is logged. The default writes to the llm_calls table. */
+export type CallRecorder = (entry: AttemptRecord) => void | Promise<void>;
 
 export type GenerateOptions<S extends z.ZodType> = {
   /** What the call is for, e.g. "extract_evidence". Saved in llm_calls. */
@@ -20,14 +23,22 @@ export type GenerateOptions<S extends z.ZodType> = {
   instructions: string;
   prompt: string;
   companyId?: number;
+  threadId?: number;
+  /**
+   * "long" (the default) may read web pages, so it never uses Groq (its free plan allows only about
+   * 8,000 tokens a minute). "short" tasks are a few hundred tokens: drafting and replying.
+   */
+  size?: TaskSize;
   /** Extraction and judging want the same answer every time, so the default is 0. */
   temperature?: number;
   /** Only for tests and scripts. Normally the chain from models.ts is used. */
   chain?: ModelRef[];
+  /** Only for the evaluation, which must not write to the database. Default: the llm_calls table. */
+  recorder?: CallRecorder;
 };
 
 /** Every attempt, good or bad, becomes one row in llm_calls. A logging problem never breaks the call. */
-async function recordCall(purpose: string, companyId: number | undefined, entry: AttemptRecord) {
+async function recordInDatabase(purpose: string, ids: { companyId?: number; threadId?: number }, entry: AttemptRecord) {
   try {
     await getDb()
       .insert(llmCalls)
@@ -41,11 +52,21 @@ async function recordCall(purpose: string, companyId: number | undefined, entry:
         estimatedCostUsd: estimateCostUsd(entry.ref.model, entry.inputTokens, entry.outputTokens),
         ok: entry.ok,
         error: entry.error ? hideSecrets(entry.error) : null,
-        companyId: companyId ?? null,
+        companyId: ids.companyId ?? null,
+        threadId: ids.threadId ?? null,
       });
   } catch (error) {
     console.warn("Could not save the AI call log:", hideSecrets(String(error)).slice(0, 200));
   }
+}
+
+/** Provider-specific settings. Each keeps the model fast and cheap: our tasks need little reasoning. */
+type ProviderOptions = NonNullable<Parameters<typeof generateText>[0]["providerOptions"]>;
+
+function providerOptionsFor(ref: ModelRef): ProviderOptions | undefined {
+  if (ref.provider === "google") return { google: { thinkingConfig: { thinkingLevel: "low" } } };
+  if (ref.provider === "groq") return { groq: { reasoningEffort: "low" } };
+  return undefined;
 }
 
 /**
@@ -56,11 +77,14 @@ async function recordCall(purpose: string, companyId: number | undefined, entry:
 export async function generateStructured<S extends z.ZodType>(
   options: GenerateOptions<S>,
 ): Promise<z.infer<S>> {
-  const { purpose, schema, instructions, prompt, companyId, temperature = 0 } = options;
+  const { purpose, schema, instructions, prompt, companyId, threadId, temperature = 0 } = options;
+  const recorder: CallRecorder = options.recorder ?? ((entry) => recordInDatabase(purpose, { companyId, threadId }, entry));
 
   return runWithFallback<z.infer<S>>({
-    chain: options.chain ?? getModelChain(),
-    record: (entry) => recordCall(purpose, companyId, entry),
+    chain: options.chain ?? getModelChain(options.size ?? "long"),
+    record: async (entry) => {
+      await recorder(entry);
+    },
     attempt: async (ref) => {
       if (ref.provider === "mistral") await mistralSpacer.waitForTurn();
 
@@ -74,11 +98,7 @@ export async function generateStructured<S extends z.ZodType>(
         // Our own loop does the retrying, so that every real request is logged.
         maxRetries: 0,
         abortSignal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-        providerOptions:
-          ref.provider === "google"
-            ? // Low thinking keeps Gemini fast and cheap; these tasks do not need deep reasoning.
-              { google: { thinkingConfig: { thinkingLevel: "low" } } }
-            : undefined,
+        providerOptions: providerOptionsFor(ref),
       });
 
       // Reading `output` throws if the model's answer did not match the schema.

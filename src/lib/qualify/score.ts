@@ -170,7 +170,12 @@ export function computeQualification(input: ScoreInput): QualificationResult {
   return { score, tier, needsReview, criteria, summary: summarize(tier, score, criteria, needsReview) };
 }
 
-/** "Qualified" means Strong or Good fit with both gates confirmed. */
-export function isQualified(tier: Tier, needsReview: boolean): boolean {
-  return (tier === "strong" || tier === "good") && !needsReview;
+/**
+ * "Qualified" means a Strong or Good fit with NO FAILED gate. A failed gate already makes the tier
+ * "Not a fit", so the tier alone is enough. A gate that is only UNKNOWN does not block: most small
+ * brands never say on their website where they are based. Such a lead is qualified, carries a
+ * "Check location" warning, and a person approves every first email anyway (that is the safety net).
+ */
+export function isQualified(tier: Tier): boolean {
+  return tier === "strong" || tier === "good";
 }

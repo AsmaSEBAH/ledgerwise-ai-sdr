@@ -15,6 +15,11 @@ import { isTavilyFatal, tavilySearch, type TavilyHit } from "./tavily";
 
 const SEARCH_DONE = "discovery.search_done"; // events.action: lets a rerun skip searches already read
 
+// Which version of the rules above a search was read with. The first 15 searches were read with the
+// old rules (they listed brands that were only mentioned in an article, and the wrong job posts).
+// Searches done with an older version run again: the Tavily answers are cached, so it costs no credits.
+const RULES_VERSION = 2;
+
 const brandsSchema = z.object({
   brands: z.array(
     z.object({
@@ -141,17 +146,21 @@ async function discoverFromQuery(query: DiscoveryQuery): Promise<number> {
       actor: "agent",
       action: SEARCH_DONE,
       reason: `Searched the web for "${query.query}" and found ${added} new brand${added === 1 ? "" : "s"}.`,
-      data: { queryId: query.id, results: hits.length, added },
+      data: { queryId: query.id, results: hits.length, added, rulesVersion: RULES_VERSION },
     });
   return added;
 }
 
 async function doneQueryIds(): Promise<Set<string>> {
   const rows = await getDb()
-    .select({ queryId: sql<string>`${events.data}->>'queryId'` })
+    .select({
+      queryId: sql<string>`${events.data}->>'queryId'`,
+      // Events written before the version existed have none: they count as version 1.
+      rulesVersion: sql<number>`coalesce((${events.data}->>'rulesVersion')::int, 1)`,
+    })
     .from(events)
     .where(eq(events.action, SEARCH_DONE));
-  return new Set(rows.map((row) => row.queryId));
+  return new Set(rows.filter((row) => row.rulesVersion >= RULES_VERSION).map((row) => row.queryId));
 }
 
 export async function countNewCandidates(): Promise<number> {

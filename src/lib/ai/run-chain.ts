@@ -12,7 +12,7 @@
 //       one more time.
 //   Every attempt is recorded (one row in llm_calls), successful or not.
 
-export type Provider = "mistral" | "google";
+export type Provider = "mistral" | "google" | "groq";
 export type ModelRef = { provider: Provider; model: string };
 
 export type AttemptSuccess<T> = { value: T; inputTokens?: number; outputTokens?: number };
@@ -63,19 +63,34 @@ export const MAX_RATE_LIMIT_WAIT_MS = 65_000;
 
 export type RateLimit = { daily: boolean; waitMs: number };
 
+/** How long the provider asked us to wait, in ms, or null when the text does not say. */
+function askedToWaitMs(details: string): number | null {
+  // Gemini: "Please retry in 37.4s" or "retryDelay": "37s".
+  const gemini = /retry in (\d+(?:\.\d+)?)\s*s/i.exec(details) ?? /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/.exec(details);
+  if (gemini) return Math.ceil(Number(gemini[1]) * 1000);
+  // Groq: "Please try again in 3.75s", "in 450ms" or "in 14m22.5s".
+  const groq = /try again in (?:(\d+)m(?!s))?(?:(\d+(?:\.\d+)?)(ms|s))?/i.exec(details);
+  if (groq && (groq[1] || groq[2])) {
+    const minutes = Number(groq[1] ?? 0);
+    const amount = Number(groq[2] ?? 0);
+    return Math.ceil(minutes * 60_000 + (groq[3]?.toLowerCase() === "ms" ? amount : amount * 1000));
+  }
+  return null;
+}
+
 /**
  * For a 429: is it a daily quota (no point retrying today) or a per-minute limit, and how long did
  * the provider ask us to wait? Gemini writes "Please retry in 37.4s" in its message, and a quota id
- * such as "GenerateRequestsPerDayPerProjectPerModel-FreeTier" in the response body.
+ * such as "GenerateRequestsPerDayPerProjectPerModel-FreeTier" in the response body. Groq writes
+ * "on tokens per minute (TPM) ... Please try again in 3.75s" (or "tokens per day (TPD)").
  */
 export function rateLimitOf(error: unknown): RateLimit | null {
   if (statusOf(error) !== 429) return null;
   const body = (error as { responseBody?: unknown }).responseBody;
   const details = `${error instanceof Error ? error.message : String(error)} ${typeof body === "string" ? body : ""}`;
-  const delay = /retry in (\d+(?:\.\d+)?)\s*s/i.exec(details) ?? /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/.exec(details);
   return {
-    daily: /PerDay/i.test(details),
-    waitMs: delay ? Math.ceil(Number(delay[1]) * 1000) : DEFAULT_RATE_LIMIT_WAIT_MS,
+    daily: /PerDay|per day|\((?:TPD|RPD)\)/i.test(details),
+    waitMs: askedToWaitMs(details) ?? DEFAULT_RATE_LIMIT_WAIT_MS,
   };
 }
 

@@ -5,7 +5,7 @@ import { getDb } from "@/lib/db";
 import { companies, contacts, evidence, qualifications, sourcePages, type CriterionJudgment } from "@/lib/db/schema";
 import { rolePriority } from "@/lib/research/people";
 import type { Tier } from "@/lib/qualify/score";
-import { whyNowChips } from "./present";
+import { checkWarnings, whyNowChips } from "./present";
 
 // Data for the Leads pages. Two rules hold for every function here:
 //   1. it checks the session first (second layer of protection after the proxy);
@@ -20,15 +20,19 @@ export type LeadRow = {
   score: number;
   tier: Tier;
   needsReview: boolean;
+  /** For example "Check location". */
+  checks: string[];
   whyNow: string[];
   contact: { name: string; role: string } | null;
 };
 
-const QUALIFIED = and(inArray(qualifications.tier, ["strong", "good"]), eq(qualifications.needsReview, false));
+// Qualified = Strong or Good fit. A failed gate makes the tier "Not a fit", so none is left here.
+// An unconfirmed gate does not block (see isQualified in qualify/score.ts).
+const QUALIFIED = inArray(qualifications.tier, ["strong", "good"]);
 
 function tabFilter(tab: LeadTab): SQL | undefined {
   if (tab === "qualified") return QUALIFIED;
-  if (tab === "review") return eq(qualifications.needsReview, true);
+  if (tab === "review") return and(QUALIFIED, eq(qualifications.needsReview, true));
   return undefined;
 }
 
@@ -80,6 +84,7 @@ export async function listLeads({ tab, query }: { tab: LeadTab; query: string })
     score: row.score,
     tier: row.tier,
     needsReview: row.needsReview,
+    checks: checkWarnings(row.criteria),
     whyNow: whyNowChips(row.criteria),
     contact: contactsByCompany.get(row.id) ?? null,
   }));
@@ -91,7 +96,7 @@ export async function leadCounts(): Promise<Record<LeadTab, number>> {
     .select({
       all: sql<number>`count(*)::int`,
       qualified: sql<number>`count(*) filter (where ${QUALIFIED})::int`,
-      review: sql<number>`count(*) filter (where ${qualifications.needsReview})::int`,
+      review: sql<number>`count(*) filter (where ${QUALIFIED} and ${qualifications.needsReview})::int`,
     })
     .from(qualifications)
     .innerJoin(companies, eq(companies.id, qualifications.companyId))

@@ -51,6 +51,23 @@ export function whyNowChips(criteria: CriterionJudgment[]): string[] {
     .filter((chip): chip is string => Boolean(chip));
 }
 
+/** What the warning for an unconfirmed gate says. */
+const GATE_WARNINGS: Record<string, string> = {
+  us_based: "Check location",
+  sells_online: "Check: sells online",
+};
+
+/**
+ * Warnings for a lead that is qualified but whose gates are not all confirmed, for example
+ * "Check location". Shown on the lead, in the leads list and on the email review screen.
+ */
+export function checkWarnings(criteria: Pick<CriterionJudgment, "criterion" | "verdict">[]): string[] {
+  return criteria
+    .filter((item) => item.verdict === "unknown")
+    .map((item) => GATE_WARNINGS[item.criterion])
+    .filter((text): text is string => Boolean(text));
+}
+
 /** "https://www.example.com/a/b" → "example.com". */
 export function siteName(url: string): string {
   try {

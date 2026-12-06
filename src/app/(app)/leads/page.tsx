@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Building2, CircleAlert, Search } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
-import { FitBadge, NeedsReviewBadge } from "@/components/leads/fit-badge";
+import { CheckBadges, FitBadge } from "@/components/leads/fit-badge";
 import { WhyNowChips } from "@/components/leads/why-now-chips";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
@@ -15,18 +15,18 @@ export const metadata: Metadata = { title: "Leads" };
 
 const TABS: { tab: LeadTab; label: string }[] = [
   { tab: "qualified", label: "Qualified" },
-  { tab: "review", label: "Needs review" },
+  { tab: "review", label: "To check" },
   { tab: "all", label: "All" },
 ];
 
 const EMPTY_TEXT: Record<LeadTab, { title: string; body: string }> = {
   qualified: {
     title: "No qualified leads yet",
-    body: "Companies rated Strong fit or Good fit, with their location and online store confirmed, will appear here.",
+    body: "Companies rated Strong fit or Good fit will appear here. If their location or online store is not confirmed yet, they carry a \"Check\" badge.",
   },
   review: {
     title: "Nothing to check",
-    body: "When the assistant cannot confirm that a promising company is US-based or sells online, it lists it here for a person to check.",
+    body: "Qualified companies whose location or online store the assistant could not confirm are listed here, so a person can check them.",
   },
   all: {
     title: "No leads yet",
@@ -154,7 +154,9 @@ export default async function LeadsPage(props: PageProps<"/leads">) {
                       <span className="text-sm text-muted-foreground">Not found yet</span>
                     )}
                   </TableCell>
-                  <TableCell className="pr-4">{lead.needsReview ? <NeedsReviewBadge /> : null}</TableCell>
+                  <TableCell className="pr-4">
+                    <CheckBadges checks={lead.checks} />
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>

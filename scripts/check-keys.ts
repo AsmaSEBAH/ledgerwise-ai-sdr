@@ -5,7 +5,7 @@
 import "./load-env";
 import { neon } from "@neondatabase/serverless";
 import { z } from "zod";
-import { MODEL_CHAIN } from "@/lib/ai/models";
+import { getModelChain, MISTRAL } from "@/lib/ai/models";
 import { eventTypeConfigFromEnv, findEventType } from "@/lib/calendar/event-type";
 
 const TIMEOUT_MS = 15_000;
@@ -26,6 +26,7 @@ const SECRET_VARIABLES = [
   "DEMO_USER_PASSWORD",
   "MISTRAL_API_KEY",
   "GOOGLE_GENERATIVE_AI_API_KEY",
+  "GROQ_API_KEY",
   "TAVILY_API_KEY",
   "CAL_API_KEY",
 ];
@@ -113,6 +114,10 @@ function neonCheck(variable: "DATABASE_URL" | "DATABASE_URL_UNPOOLED") {
 }
 
 async function checkMistral(): Promise<CheckResult> {
+  // Mistral was taken out of the chain (its Free plan has no API access), so a failure here no
+  // longer matters. The check is kept for the day it is put back.
+  const inChain = getModelChain("short").some((ref) => ref.provider === "mistral");
+  if (!inChain) return ok("not used (taken out of the model chain: its Free plan has no API access)");
   const key = process.env.MISTRAL_API_KEY;
   if (!key) return notSet("MISTRAL_API_KEY");
   const { status, body } = await getJson("https://api.mistral.ai/v1/models", {
@@ -137,7 +142,7 @@ async function checkMistral(): Promise<CheckResult> {
 
   // Listing models works even when the account may not call them (no plan chosen: HTTP 402),
   // so one 1-token chat request with the model the app uses proves the key is really usable.
-  const model = MODEL_CHAIN.find((ref) => ref.provider === "mistral")?.model ?? "mistral-medium-latest";
+  const model = MISTRAL.model;
   const chat = await getJson("https://api.mistral.ai/v1/chat/completions", {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
@@ -184,7 +189,31 @@ async function checkGemini(): Promise<CheckResult> {
   const lite = ids.filter((id) => id.includes("flash-lite"));
   const flash = ids.filter((id) => !id.includes("flash-lite"));
   if (ids.length === 0) return fail("the key works, but no Flash models are available to it");
-  return ok(`Flash: ${flash.join(", ") || "none"} · Flash-Lite: ${lite.join(", ") || "none"}`);
+  const wanted = getModelChain("long").map((ref) => ref.model);
+  const missing = wanted.filter((model) => !ids.includes(model));
+  if (missing.length > 0) {
+    return fail(`the key works, but these models of our chain are not available to it: ${missing.join(", ")}`);
+  }
+  return ok(`all ${wanted.length} models of our chain exist (${wanted.join(" → ")}) · Flash: ${flash.join(", ")} · Flash-Lite: ${lite.join(", ")}`);
+}
+
+async function checkGroq(): Promise<CheckResult> {
+  const key = process.env.GROQ_API_KEY;
+  if (!key) return notSet("GROQ_API_KEY");
+  const headers = { Authorization: `Bearer ${key}`, "Content-Type": "application/json" };
+  const models = await getJson("https://api.groq.com/openai/v1/models", { headers });
+  if (models.status !== 200) return httpFailure(models.status, models.body);
+
+  // The key is valid if the list works; one tiny chat call proves the model we use answers.
+  const model = getModelChain("short").find((ref) => ref.provider === "groq")?.model;
+  if (!model) return fail("no Groq model in the chain");
+  const chat = await getJson("https://api.groq.com/openai/v1/chat/completions", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ model, messages: [{ role: "user", content: "Say OK." }], max_completion_tokens: 40, reasoning_effort: "low" }),
+  });
+  if (chat.status !== 200) return httpFailure(chat.status, chat.body);
+  return ok(`a test chat call to ${model} works (used for short tasks only: drafts and replies)`);
 }
 
 async function checkTavily(): Promise<CheckResult> {
@@ -220,6 +249,7 @@ const SERVICE_CHECKS: Check[] = [
   { name: "Neon (direct connection, for schema changes)", run: neonCheck("DATABASE_URL_UNPOOLED") },
   { name: "Mistral", run: checkMistral },
   { name: "Google Gemini", run: checkGemini },
+  { name: "Groq", run: checkGroq },
   { name: "Tavily", run: checkTavily },
   { name: "Cal.com", run: checkCal },
 ];
