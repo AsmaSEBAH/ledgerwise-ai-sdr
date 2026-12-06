@@ -118,7 +118,7 @@ export default async function LeadPage(props: PageProps<"/leads/[id]">) {
   const chips = whyNowChips(lead.criteria);
   const whyNow = lead.criteria.filter((item) => CRITERIA[item.criterion as CriterionKey]?.whyNow && item.verdict === "yes");
   const unclearGates = lead.criteria.filter((item) => isGate(item.criterion) && item.verdict === "unknown");
-  const checks = checkWarnings(lead.criteria);
+  const checks = checkWarnings(lead.criteria, lead.tier);
   const contact = lead.contacts[0];
   const groups = CATEGORY_ORDER.map((category) => ({
     category,

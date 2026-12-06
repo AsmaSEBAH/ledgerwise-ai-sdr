@@ -71,6 +71,33 @@ describe("isBlockedDomain", () => {
     expect(isBlockedDomain("box.com")).toBe(false); // must not match "x.com"
     expect(isBlockedDomain("hearthcandles.com")).toBe(false);
   });
+
+  // Found in a real run: Deviled Egg Co. was given sharktanksuccess.com, a Shark Tank fan site.
+  it("blocks TV fan and recap sites, review sites and directories, also ones not on the list", () => {
+    for (const domain of [
+      "sharktanksuccess.com",
+      "sharktankblog.com",
+      "allsharktankproducts.com",
+      "shark-tank-recap.net",
+      "dragonsdenproducts.co.uk",
+      "gazettereview.com",
+      "bestproductreviews.org",
+      "brand.reviewed.com",
+      "sportskeeda.com",
+      "zippia.com",
+      "theorg.com",
+      "yellowpages.com",
+      "ecommerce-directory.io",
+    ]) {
+      expect(isBlockedDomain(domain), domain).toBe(true);
+    }
+  });
+
+  it("matches those name parts on the site's own name only, not on a subdomain", () => {
+    expect(isBlockedDomain("deviledeggco.com")).toBe(false);
+    expect(isBlockedDomain("ruffliners.com")).toBe(false);
+    expect(isBlockedDomain("reviews.deviledeggco.com")).toBe(false);
+  });
 });
 
 describe("pickOfficialSite", () => {
@@ -124,6 +151,14 @@ describe("pickOfficialSite", () => {
   it("never picks a review or complaints site", () => {
     expect(pickOfficialSite("Jordan Craig", [{ url: "https://jordan-craig.pissedconsumer.com/" }])).toBeNull();
     expect(pickOfficialSite("Jordan Craig", [{ url: "https://www.trustpilot.com/review/jordancraig.com" }])).toBeNull();
+  });
+
+  it("skips a fan site that names the brand on its front page, and takes the brand's own site", () => {
+    const site = pickOfficialSite("Deviled Egg Co.", [
+      { url: "https://deviledeggsharktank.com/", title: "Deviled Egg Co. Shark Tank update" },
+      { url: "https://deviledeggco.com/about-us", title: "About us" },
+    ]);
+    expect(site?.domain).toBe("deviledeggco.com");
   });
 });
 

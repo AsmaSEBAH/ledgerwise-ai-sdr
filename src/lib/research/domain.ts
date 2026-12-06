@@ -63,11 +63,28 @@ const BLOCKED_DOMAINS = [
   "crunchbase.com", "pitchbook.com", "zoominfo.com", "rocketreach.co", "apollo.io", "owler.com",
   "tracxn.com", "craft.co", "dealroom.co", "cbinsights.com", "signalhire.com",
   // review and complaint sites (they give each brand its own page or subdomain)
-  "pissedconsumer.com", "trustpilot.com", "sitejabber.com",
+  "pissedconsumer.com", "trustpilot.com", "sitejabber.com", "reviewed.com", "consumerreports.org",
+  "influenster.com", "knoji.com",
+  // TV fan, recap and entertainment sites: a Shark Tank recap names many brands, and its links point
+  // to the recap site, not to the brands (Deviled Egg Co. was given sharktanksuccess.com this way)
+  "sportskeeda.com", "distractify.com", "thecinemaholic.com", "screenrant.com", "looper.com",
+  "realitytitbit.com", "abc.com", "gazettereview.com",
+  // business directories and company-data sites
+  "yellowpages.com", "manta.com", "dnb.com", "bizapedia.com", "opencorporates.com", "zippia.com",
+  "growjo.com", "comparably.com", "datanyze.com", "leadiq.com", "theorg.com", "storeleads.app",
+  "builtwith.com", "similarweb.com", "ecdb.com", "tavily.com",
 ];
 
+// Whole families of sites that are never a brand's own, matched on the site's own name (subdomains
+// ignored): Shark Tank and Dragons' Den fan sites (sharktanksuccess.com, sharktankblog.com,
+// allsharktankproducts.com ...), and recap, review and directory sites. A list of names alone
+// would always miss the next fan site.
+const BLOCKED_NAME_PARTS = ["sharktank", "dragonsden", "recap", "review", "directory"];
+
 export function isBlockedDomain(domain: string): boolean {
-  return BLOCKED_DOMAINS.some((blocked) => domain === blocked || domain.endsWith(`.${blocked}`));
+  if (BLOCKED_DOMAINS.some((blocked) => domain === blocked || domain.endsWith(`.${blocked}`))) return true;
+  const name = siteKey(domain);
+  return BLOCKED_NAME_PARTS.some((part) => name.includes(part));
 }
 
 /**

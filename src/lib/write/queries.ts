@@ -103,7 +103,7 @@ export async function listReviewItems(): Promise<ReviewItem[]> {
     company: { id: row.companyId, name: row.companyName, domain: row.domain },
     tier: row.tier,
     score: row.score,
-    warnings: checkWarnings(row.criteria),
+    warnings: checkWarnings(row.criteria, row.tier),
     checks: row.checks,
     facts: row.evidenceIds.flatMap((id) => byId.get(id) ?? []),
   }));

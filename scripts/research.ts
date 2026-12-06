@@ -4,6 +4,9 @@
 //   npm run research -- --force         research companies again, even finished ones
 //   npm run research -- --discover      run every discovery search not run yet
 //   npm run research -- --recheck-only  only check the companies researched earlier (steps 1 and 2 below)
+//   npm run research -- --force --only deviledeggco.com
+//                                       research ONE company again (by its website), nothing else:
+//                                       no checks of other companies, no discovery, no new brands
 //
 // Order: (0) leads that are Not a fit get their open drafts cancelled and conversations closed,
 // (1) the size check for finished companies that do not have one yet (they are qualified again from
@@ -26,6 +29,7 @@ import { companiesWithNamedContact } from "@/lib/leads/contacts";
 import { readyForOutreach } from "@/lib/leads/definitions";
 import { isQualified } from "@/lib/qualify/score";
 import { runDiscovery } from "@/lib/research/discover";
+import { normalizeDomain } from "@/lib/research/domain";
 import {
   companiesToRedo,
   companiesWithoutSameBusinessCheck,
@@ -47,21 +51,27 @@ const QUOTA_STOP_MESSAGE =
   "  Run `npm run research` again tomorrow after 09:00 (Algiers time), when the free quotas reset.\n" +
   "  Finished companies are not redone; the company that was cut off is picked up first.";
 
-type Options = { limit: number; force: boolean; discover: boolean; recheckOnly: boolean };
+type Options = { limit: number; force: boolean; discover: boolean; recheckOnly: boolean; only: string | null };
 
 function parseArgs(argv: string[]): Options {
-  const options: Options = { limit: 10, force: false, discover: false, recheckOnly: false };
+  const options: Options = { limit: 10, force: false, discover: false, recheckOnly: false, only: null };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--force") options.force = true;
     else if (arg === "--discover") options.discover = true;
     else if (arg === "--recheck-only") options.recheckOnly = true;
-    else if (arg === "--limit") {
+    else if (arg === "--only") {
+      const domain = normalizeDomain(argv[++i] ?? "");
+      if (!domain) throw new Error("--only needs a website, e.g. --only deviledeggco.com");
+      options.only = domain;
+    }    else if (arg === "--limit") {
       const value = Number(argv[++i]);
       if (!Number.isInteger(value) || value < 1) throw new Error("--limit needs a whole number, e.g. --limit 10");
       options.limit = value;
-    } else throw new Error(`Unknown option "${arg}". Use --limit N, --force, --discover or --recheck-only.`);
+    } else throw new Error(`Unknown option "${arg}". Use --limit N, --force, --discover, --recheck-only or --only <website>.`);
   }
+  // A finished company is only redone with --force, so --only without it would do nothing.
+  if (options.only && !options.force) throw new Error("--only researches a finished company again: add --force.");
   return options;
 }
 
@@ -125,7 +135,7 @@ async function main() {
   const result = await getDb().execute<{ now: string }>(sql`select now() as now`);
   const startedAt = new Date(result.rows[0].now);
 
-  console.log(`Research run: up to ${options.limit} companies${options.force ? ", --force" : ""}${options.discover ? ", --discover" : ""}\n`);
+  console.log(`Research run: ${options.only ? `only ${options.only}` : `up to ${options.limit} companies`}${options.force ? ", --force" : ""}${options.discover ? ", --discover" : ""}\n`);
 
   const rechecks: RecheckReport[] = [];
   const sameBusiness: SameBusinessReport[] = [];
@@ -157,7 +167,8 @@ async function main() {
 
     // 1. Size check for companies researched before it existed: the size search and the saved
     //    pages, then a new qualification. Not counted in --limit: nothing is researched again.
-    const unchecked = await companiesWithoutSizeCheck();
+    //    Skipped with --only, which touches one company and nothing else.
+    const unchecked = options.only ? [] : await companiesWithoutSizeCheck();
     if (unchecked.length > 0) {
       console.log(`Size check of ${unchecked.length} compan${unchecked.length === 1 ? "y" : "ies"} researched before it existed (or checked with an older version)`);
       for (const company of unchecked) {
@@ -176,7 +187,7 @@ async function main() {
     }
 
     // 1b. Same-business check of the facts already saved from other websites (no page is fetched).
-    const unchecked2 = await companiesWithoutSameBusinessCheck();
+    const unchecked2 = options.only ? [] : await companiesWithoutSameBusinessCheck();
     if (unchecked2.length > 0) {
       console.log(`Same-business check of ${unchecked2.length} compan${unchecked2.length === 1 ? "y" : "ies"} (facts from other websites)`);
       for (const company of unchecked2) {
@@ -195,6 +206,11 @@ async function main() {
     }
     if (options.recheckOnly) {
       console.log("--recheck-only: no discovery and no new research.");
+    } else if (options.only) {
+      const [company] = (await companiesToRedo(true)).filter((item) => item.domain === options.only);
+      if (!company) throw new Error(`No company has the website ${options.only}.`);
+      console.log("Research");
+      await handle(`${company.name} (${company.domain}) — again`, () => researchAgain(company, log));
     } else {
       // 2. Discovery: make sure enough brands are waiting (about 3 per company wanted, because some
       //    are skipped: no website found, already known, not a brand's own site).

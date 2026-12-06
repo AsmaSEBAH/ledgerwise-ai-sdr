@@ -96,7 +96,7 @@ export async function listLeads({ tab, query }: { tab: LeadTab; query: string })
     tier: row.tier,
     needsReview: row.needsReview,
     summary: row.summary,
-    checks: checkWarnings(row.criteria),
+    checks: checkWarnings(row.criteria, row.tier),
     whyNow: whyNowChips(row.criteria),
     contact: contactsByCompany.get(row.id) ?? null,
   }));

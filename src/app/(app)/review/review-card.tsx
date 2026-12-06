@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { SIZE_WARNING, sizeWarningText } from "@/lib/leads/present";
 import type { ReviewItem } from "@/lib/write/queries";
 import { reviewEmailAction } from "./actions";
 
@@ -72,6 +73,13 @@ export function ReviewCard({ item, flash }: { item: ReviewItem; flash: { ok: boo
       </CardHeader>
 
       <CardContent className="space-y-5">
+        {item.warnings.includes(SIZE_WARNING) ? (
+          <p role="note" className="flex gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+            <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+            {sizeWarningText(item.company.name)}
+          </p>
+        ) : null}
+
         {item.status === "needs_human" ? (
           <div role="alert" className="flex gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
             <CircleAlert className="mt-0.5 size-5 shrink-0" aria-hidden />

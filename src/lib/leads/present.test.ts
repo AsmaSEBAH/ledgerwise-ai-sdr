@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CriterionJudgment } from "@/lib/db/schema";
-import { checkWarnings, siteName, sourceDateLabel, timeWordsNote, whyNowChips } from "./present";
+import { checkWarnings, SIZE_WARNING, siteName, sizeWarningText, sourceDateLabel, timeWordsNote, whyNowChips } from "./present";
 
 const judgment = (criterion: string, verdict: CriterionJudgment["verdict"], evidenceIds: number[] = [1]): CriterionJudgment => ({
   criterion,
@@ -28,19 +28,42 @@ describe("whyNowChips", () => {
 
 describe("checkWarnings", () => {
   it('says "Check location" when the US gate is unknown', () => {
-    expect(checkWarnings([judgment("us_based", "unknown", []), judgment("sells_online", "yes")])).toEqual(["Check location"]);
+    expect(checkWarnings([judgment("us_based", "unknown", []), judgment("sells_online", "yes")], "good")).toEqual(["Check location"]);
   });
 
   it("names the gate when the online-store gate is unknown, and lists both when both are", () => {
-    expect(checkWarnings([judgment("us_based", "yes"), judgment("sells_online", "unknown", [])])).toEqual(["Check: sells online"]);
-    expect(checkWarnings([judgment("us_based", "unknown", []), judgment("sells_online", "unknown", [])])).toEqual([
+    expect(checkWarnings([judgment("us_based", "yes"), judgment("sells_online", "unknown", [])], "good")).toEqual(["Check: sells online"]);
+    expect(checkWarnings([judgment("us_based", "unknown", []), judgment("sells_online", "unknown", [])], "good")).toEqual([
       "Check location",
       "Check: sells online",
     ]);
   });
 
-  it("has no warning when the gates are confirmed, and ignores other unknown criteria", () => {
-    expect(checkWarnings([judgment("us_based", "yes"), judgment("sells_online", "yes"), judgment("size_fits", "unknown", [])])).toEqual([]);
+  it('says "Size not confirmed" on a Strong or Good fit whose size is unknown (they get a first email)', () => {
+    const criteria = [judgment("us_based", "yes"), judgment("sells_online", "yes"), judgment("size_fits", "unknown", [])];
+    expect(checkWarnings(criteria, "strong")).toEqual([SIZE_WARNING]);
+    expect(checkWarnings(criteria, "good")).toEqual([SIZE_WARNING]);
+    expect(checkWarnings([judgment("us_based", "unknown", []), judgment("size_fits", "unknown", [])], "good")).toEqual(["Check location", SIZE_WARNING]);
+  });
+
+  it("has no size warning on a Weak fit or a Not a fit (no email is written), nor when the size is confirmed", () => {
+    const unknownSize = [judgment("us_based", "yes"), judgment("sells_online", "yes"), judgment("size_fits", "unknown", [])];
+    expect(checkWarnings(unknownSize, "weak")).toEqual([]);
+    expect(checkWarnings(unknownSize, "not_a_fit")).toEqual([]);
+    expect(checkWarnings([judgment("us_based", "yes"), judgment("sells_online", "yes"), judgment("size_fits", "yes")], "strong")).toEqual([]);
+  });
+
+  it("ignores other unknown criteria", () => {
+    expect(checkWarnings([judgment("us_based", "yes"), judgment("recent_funding", "unknown", [])], "strong")).toEqual([]);
+  });
+});
+
+describe("sizeWarningText", () => {
+  it("names the company and says what to check, with the real limits", () => {
+    expect(sizeWarningText("Kosterina")).toBe(
+      "Size not confirmed: the assistant found no employee count or revenue for Kosterina. " +
+        "Before you approve, check that it is not too big for Ledgerwise (more than 100 people or $20 million a year means Not a fit).",
+    );
   });
 });
 

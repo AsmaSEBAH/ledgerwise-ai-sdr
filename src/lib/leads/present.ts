@@ -1,7 +1,7 @@
 // How leads are shown: labels, colors and small helpers. Pure functions, no database.
 import type { CriterionJudgment } from "@/lib/db/schema";
-import { CRITERIA, TIER_LABELS, WHY_NOW_PHRASES, type CriterionKey } from "@/lib/qualify/rubric";
-import type { Tier } from "@/lib/qualify/score";
+import { CRITERIA, SIZE_LIMITS, TIER_LABELS, WHY_NOW_PHRASES, type CriterionKey } from "@/lib/qualify/rubric";
+import { isQualified, type Tier } from "@/lib/qualify/score";
 import { formatDay, formatSourceDay } from "@/lib/format";
 import { findRelativeTime } from "@/lib/write/dates";
 
@@ -59,15 +59,31 @@ const GATE_WARNINGS: Record<string, string> = {
   sells_online: "Check: sells online",
 };
 
+export const SIZE_WARNING = "Size not confirmed";
+
 /**
- * Warnings for a lead that is qualified but whose gates are not all confirmed, for example
- * "Check location". Shown on the lead, in the leads list and on the email review screen.
+ * Warnings for a lead that is qualified but not fully confirmed, for example "Check location".
+ * Shown on the lead, in the leads list and on the email review screen.
+ *
+ * "Size not confirmed" is only for Strong and Good fits: they get a first email, and an unknown size
+ * still earns 10 of 25 points, so a person approving the email must know that nobody confirmed the
+ * company is not too big. The score does not change; the warning only makes the gap visible.
  */
-export function checkWarnings(criteria: Pick<CriterionJudgment, "criterion" | "verdict">[]): string[] {
-  return criteria
-    .filter((item) => item.verdict === "unknown")
-    .map((item) => GATE_WARNINGS[item.criterion])
-    .filter((text): text is string => Boolean(text));
+export function checkWarnings(criteria: Pick<CriterionJudgment, "criterion" | "verdict">[], tier: Tier): string[] {
+  const unknown = criteria.filter((item) => item.verdict === "unknown");
+  const warnings = unknown.map((item) => GATE_WARNINGS[item.criterion]).filter((text): text is string => Boolean(text));
+  if (isQualified(tier) && unknown.some((item) => item.criterion === "size_fits")) warnings.push(SIZE_WARNING);
+  return warnings;
+}
+
+/** The sentence on the review screen under a "Size not confirmed" badge: what to check, with the real limits. */
+export function sizeWarningText(companyName: string): string {
+  const people = SIZE_LIMITS.tooBigEmployees;
+  const revenue = SIZE_LIMITS.tooBigRevenueUsd / 1_000_000;
+  return (
+    `Size not confirmed: the assistant found no employee count or revenue for ${companyName}. ` +
+    `Before you approve, check that it is not too big for Ledgerwise (more than ${people} people or $${revenue} million a year means Not a fit).`
+  );
 }
 
 /** "https://www.example.com/a/b" → "example.com". */

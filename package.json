@@ -17,6 +17,7 @@
     "check:keys": "tsx scripts/check-keys.ts",
     "research": "tsx --conditions=react-server scripts/research.ts",
     "fix:phase2d": "tsx --conditions=react-server scripts/phase2d-fixes.ts",
+    "fix:website": "tsx --conditions=react-server scripts/fix-website.ts",
     "draft": "tsx --conditions=react-server scripts/draft.ts",
     "smoke": "tsx --conditions=react-server scripts/smoke.ts",
     "screenshots": "tsx --conditions=react-server scripts/screenshots.ts",
