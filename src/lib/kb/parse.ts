@@ -9,6 +9,8 @@ export type KbFact = {
   text: string;
   /** A demo assumption that Ledgerwise must confirm before going live. */
   placeholder: boolean;
+  /** The "##" heading the fact sits under ("About Ledgerwise"), or "" before the first heading. The Settings page groups by it. */
+  section: string;
 };
 
 export type Kb = {
@@ -20,14 +22,21 @@ export type Kb = {
 };
 
 const FACT_LINE = /^-\s+([A-Z]\d+)\.\s+(.+)$/;
+const HEADING = /^##\s+(.+?)\s*$/;
 
 export function parseKb(markdown: string): Kb {
   const facts: KbFact[] = [];
+  let section = "";
   for (const line of markdown.split(/\r?\n/)) {
+    const heading = HEADING.exec(line.trim());
+    if (heading) {
+      section = heading[1];
+      continue;
+    }
     const match = FACT_LINE.exec(line.trim());
     if (!match) continue;
     const text = match[2].trim();
-    facts.push({ id: match[1], text, placeholder: /\(placeholder\)/i.test(text) });
+    facts.push({ id: match[1], text, placeholder: /\(placeholder\)/i.test(text), section });
   }
 
   const handoff = /^##\s+Always hand to a human\s*$([\s\S]*?)(?=^##\s|(?![\s\S]))/im.exec(markdown);

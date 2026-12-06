@@ -1,10 +1,13 @@
 "use server";
 
 import { eq } from "drizzle-orm";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { getDb } from "@/lib/db";
 import { users } from "@/lib/db/schema";
+import { recentLoginFailures, recordLoginFailure } from "./login-attempts";
+import { clientIp, hashIp, loginLimit, waitMessage, wrongPasswordMessage } from "./login-limit";
 import { DUMMY_PASSWORD_HASH, verifyPassword } from "./password";
 import { LOGIN_PATH } from "./routes";
 import { createSession, deleteSession } from "./session";
@@ -27,6 +30,14 @@ export async function login(_previous: LoginState, formData: FormData): Promise<
   }
 
   try {
+    // The limit is checked BEFORE the password, so a visitor who has to wait cannot keep guessing,
+    // and nobody can tell from the answer whether a guess was close.
+    const secret = process.env.AUTH_SECRET;
+    if (!secret) throw new Error("AUTH_SECRET is not set");
+    const ipHash = hashIp(clientIp(await headers()), secret);
+    const before = loginLimit(await recentLoginFailures(ipHash, new Date()), new Date());
+    if (before.blocked) return { error: waitMessage(before.minutes), email };
+
     const [user] = await getDb()
       .select()
       .from(users)
@@ -38,7 +49,9 @@ export async function login(_previous: LoginState, formData: FormData): Promise<
       user?.passwordHash ?? DUMMY_PASSWORD_HASH,
     );
     if (!user || !passwordMatches) {
-      return { error: "That email and password don't match. Please try again.", email };
+      await recordLoginFailure(ipHash);
+      const after = loginLimit(await recentLoginFailures(ipHash, new Date()), new Date());
+      return { error: wrongPasswordMessage(after), email };
     }
     await createSession({ userId: user.id, email: user.email });
   } catch (error) {

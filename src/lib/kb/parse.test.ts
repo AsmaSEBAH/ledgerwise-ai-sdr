@@ -17,6 +17,14 @@ describe("the Ledgerwise knowledge base file", () => {
     expect(kb.facts.filter((fact) => fact.placeholder).map((fact) => fact.id)).toEqual(["K5", "K6"]);
   });
 
+  it("knows which section each fact is in", () => {
+    const section = (id: string) => kb.facts.find((fact) => fact.id === id)?.section;
+    expect(section("S1")).toBe("Sender");
+    expect(section("K1")).toBe("About Ledgerwise");
+    expect(section("K7")).toBe("Next step");
+    expect(section("O3")).toBe("Objections");
+  });
+
   it("reads the list of topics that always go to a human", () => {
     expect(kb.handoffTopics).toMatch(/Tax filing/);
     expect(kb.handoffTopics).toMatch(/NetSuite/);
@@ -41,9 +49,20 @@ describe("parseKb", () => {
   it("reads fact lines and ignores everything else", () => {
     const parsed = parseKb("# Title\n\n- K1. First fact.\n- not a fact\n- O9. (placeholder) Another.\n\n## Always hand to a human\n\nTax.\n");
     expect(parsed.facts).toEqual([
-      { id: "K1", text: "First fact.", placeholder: false },
-      { id: "O9", text: "(placeholder) Another.", placeholder: true },
+      { id: "K1", text: "First fact.", placeholder: false, section: "" },
+      { id: "O9", text: "(placeholder) Another.", placeholder: true, section: "" },
     ]);
     expect(parsed.handoffTopics).toBe("Tax.");
+  });
+});
+
+describe("parseKb sections", () => {
+  it("puts each fact under the heading above it", () => {
+    const parsed = parseKb("## One\n\n- K1. A.\n\n## Two\n\n- K2. B.\n- K3. C.\n");
+    expect(parsed.facts.map((fact) => [fact.id, fact.section])).toEqual([
+      ["K1", "One"],
+      ["K2", "Two"],
+      ["K3", "Two"],
+    ]);
   });
 });

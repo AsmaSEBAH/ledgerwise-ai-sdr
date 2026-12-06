@@ -20,7 +20,7 @@ const REQUIRED_TEXT: [prefix: string, texts: string[]][] = [
   ["/conversations", ["Filter conversations by status", "Newest first"]],
   ["/leads/", ["Why this score"]],
   ["/leads", ["How scores work"]],
-  ["/settings", ["The assistant"]],
+  ["/settings", ["The assistant", "Rules the assistant always follows", "What the assistant knows about Ledgerwise", "To be confirmed by Ledgerwise", "Usage and cost"]],
 ];
 
 const ERROR_TEXT = ["Application error", "Internal Server Error", "This page couldn’t load", "Unhandled Runtime Error", "digest"];
