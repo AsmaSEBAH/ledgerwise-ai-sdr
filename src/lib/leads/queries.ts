@@ -1,17 +1,16 @@
 import "server-only";
-import { and, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, ne, or, sql, type SQL } from "drizzle-orm";
 import { requireSession } from "@/lib/auth/session";
 import { getDb } from "@/lib/db";
 import { companies, contacts, evidence, qualifications, sourcePages, type CriterionJudgment } from "@/lib/db/schema";
 import { rolePriority } from "@/lib/research/people";
 import type { Tier } from "@/lib/qualify/score";
+import type { LeadTab } from "./definitions";
 import { checkWarnings, whyNowChips } from "./present";
 
 // Data for the Leads pages. Two rules hold for every function here:
 //   1. it checks the session first (second layer of protection after the proxy);
 //   2. it only ever reads VERIFIED evidence. Rejected quotes never leave the database.
-
-export type LeadTab = "qualified" | "review" | "all";
 
 export type LeadRow = {
   id: number;
@@ -20,19 +19,28 @@ export type LeadRow = {
   score: number;
   tier: Tier;
   needsReview: boolean;
+  /** The one-sentence summary of the score, with the reason when the company is not a fit. */
+  summary: string;
   /** For example "Check location". */
   checks: string[];
   whyNow: string[];
   contact: { name: string; role: string } | null;
 };
 
-// Qualified = Strong or Good fit. A failed gate makes the tier "Not a fit", so none is left here.
-// An unconfirmed gate does not block (see isQualified in qualify/score.ts).
-const QUALIFIED = inArray(qualifications.tier, ["strong", "good"]);
+// The definitions are in ./definitions.ts. In SQL:
+//   ready for outreach = Strong or Good fit; lower priority = Weak fit;
+//   fits the profile = anything except Not a fit (a failed requirement is always Not a fit);
+//   needs a check = fits the profile and a requirement (location, sells online) is not confirmed.
+const READY = inArray(qualifications.tier, ["strong", "good"]);
+const LOWER = eq(qualifications.tier, "weak");
+const NOT_A_FIT = eq(qualifications.tier, "not_a_fit");
+const FITS = ne(qualifications.tier, "not_a_fit");
 
 function tabFilter(tab: LeadTab): SQL | undefined {
-  if (tab === "qualified") return QUALIFIED;
-  if (tab === "review") return and(QUALIFIED, eq(qualifications.needsReview, true));
+  if (tab === "ready") return READY;
+  if (tab === "lower") return LOWER;
+  if (tab === "review") return and(FITS, eq(qualifications.needsReview, true));
+  if (tab === "not_a_fit") return NOT_A_FIT;
   return undefined;
 }
 
@@ -69,6 +77,7 @@ export async function listLeads({ tab, query }: { tab: LeadTab; query: string })
       score: qualifications.score,
       tier: qualifications.tier,
       needsReview: qualifications.needsReview,
+      summary: qualifications.summary,
       criteria: qualifications.criteria,
     })
     .from(companies)
@@ -84,24 +93,31 @@ export async function listLeads({ tab, query }: { tab: LeadTab; query: string })
     score: row.score,
     tier: row.tier,
     needsReview: row.needsReview,
+    summary: row.summary,
     checks: checkWarnings(row.criteria),
     whyNow: whyNowChips(row.criteria),
     contact: contactsByCompany.get(row.id) ?? null,
   }));
 }
 
-export async function leadCounts(): Promise<Record<LeadTab, number>> {
+/** One number per tab, plus "fits": every company that fits the profile (ready + lower priority). */
+export type LeadCounts = Record<LeadTab, number> & { fits: number };
+
+export async function leadCounts(): Promise<LeadCounts> {
   await requireSession();
   const [row] = await getDb()
     .select({
       all: sql<number>`count(*)::int`,
-      qualified: sql<number>`count(*) filter (where ${QUALIFIED})::int`,
-      review: sql<number>`count(*) filter (where ${QUALIFIED} and ${qualifications.needsReview})::int`,
+      ready: sql<number>`count(*) filter (where ${READY})::int`,
+      lower: sql<number>`count(*) filter (where ${LOWER})::int`,
+      review: sql<number>`count(*) filter (where ${FITS} and ${qualifications.needsReview})::int`,
+      not_a_fit: sql<number>`count(*) filter (where ${NOT_A_FIT})::int`,
     })
     .from(qualifications)
     .innerJoin(companies, eq(companies.id, qualifications.companyId))
     .where(eq(companies.researchStatus, "done"));
-  return row ?? { all: 0, qualified: 0, review: 0 };
+  const counts = row ?? { all: 0, ready: 0, lower: 0, review: 0, not_a_fit: 0 };
+  return { ...counts, fits: counts.ready + counts.lower };
 }
 
 export type EvidenceItem = {

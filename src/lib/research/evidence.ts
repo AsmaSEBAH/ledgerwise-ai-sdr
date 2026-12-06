@@ -4,7 +4,7 @@ import { z } from "zod";
 import { generateStructured } from "@/lib/ai/generate";
 import { untrustedBlock } from "@/lib/ai/untrusted";
 import { getDb } from "@/lib/db";
-import { contacts, evidence, SIZE_KINDS } from "@/lib/db/schema";
+import { contacts, evidence, SIZE_KINDS, type SizeDetail } from "@/lib/db/schema";
 import { describeSize, sizeSource } from "@/lib/qualify/size";
 import { nameKey } from "./domain";
 import { excerptAround, firstChars } from "./excerpt";
@@ -392,7 +392,11 @@ export async function extractSize(company: CompanyRef, pages: LoadedPage[], what
     }
     // Only a page the company did not write (a data site, an article) gives an estimate.
     const estimate = page.kind === "article" || page.kind === "search_result";
-    const sizeDetail = { kind: item.kind, value: numberCheck.value, estimate };
+    // For a range or an open range ("51-200", "$10M+") the rest is kept too, so the app can show it as written.
+    const sizeDetail: SizeDetail =
+      numberCheck.value === null
+        ? { kind: item.kind, value: null, estimate }
+        : { kind: item.kind, value: numberCheck.value, estimate, high: numberCheck.high, orMore: numberCheck.orMore };
     // Code writes the sentence for numbers, so the label and the number are always the checked ones.
     const fact =
       item.kind === "employees" || item.kind === "revenue"

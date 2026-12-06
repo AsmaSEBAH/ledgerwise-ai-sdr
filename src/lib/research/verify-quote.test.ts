@@ -122,7 +122,55 @@ describe("verifyQuote: pages written by someone else", () => {
   });
 });
 
+describe("verifyQuote: normalization only (Phase 2d)", () => {
+  // Real texts from growjo.com: the page text has words glued together and writes "and".
+  const GROWJO = "Heart and Soil has 26Employees. Heart and Soil's estimated annual revenue is currently $3.6Mper year.";
+
+  it("matches '&' with 'and', on either side", () => {
+    expect(verifyQuote("Heart & Soil has 26Employees.", GROWJO).verified).toBe(true);
+    expect(verifyQuote("Heart and Soil has 26Employees.", "Heart & Soil has 26Employees.").verified).toBe(true);
+    expect(verifyQuote("Terms of AT&T Wireless service", "terms of AT & T wireless service").verified).toBe(true);
+  });
+
+  it("matches a quote with normal spaces against a page that glued the words together", () => {
+    expect(verifyQuote("Heart and Soil has 26 Employees.", GROWJO).verified).toBe(true);
+    expect(verifyQuote("estimated annual revenue is currently $3.6M per year.", GROWJO).verified).toBe(true);
+  });
+
+  it("matches the other way round: a page with spaces, a quote that glued words", () => {
+    expect(verifyQuote("Heart and Soil has 26Employees.", "Heart and Soil has 26 Employees.").verified).toBe(true);
+  });
+
+  it("still rejects a quote that changes a character, even when spaces are ignored", () => {
+    expect(verifyQuote("Heart and Soil has 27 Employees.", GROWJO)).toEqual({ verified: false, reason: "the quote was not found on the page" });
+    expect(verifyQuote("Heart and Soil has 26 Workers.", GROWJO).verified).toBe(false);
+    // Spaces may be missing, but a space between digits is never ignored: "2 6" is not "26".
+    expect(verifyQuote("Heart and Soil has 2 6 Employees.", GROWJO).verified).toBe(false);
+  });
+
+  it("measures the distance to the company's name in real characters, not in squashed ones", () => {
+    // 1,000 real characters between the name and the quote, but only about 500 once spaces are removed.
+    const far = `Heart and Soil is a brand. ${"a ".repeat(500)} The brand has 26Employees.`;
+    const check = verifyQuote("The brand has 26 Employees.", far, { nearCompany: { names: ["Heart & Soil"] } });
+    expect(check).toEqual({ verified: false, reason: "the quote is not close to a mention of the company on that page" });
+
+    const near = `Heart and Soil is a brand. ${"a ".repeat(50)} The brand has 26Employees.`;
+    expect(verifyQuote("The brand has 26 Employees.", near, { nearCompany: { names: ["Heart & Soil"] } }).verified).toBe(true);
+  });
+
+  it("finds the company name written with '&' on the page when the brand name says 'and'", () => {
+    const page = "Heart & Soil Supplements is a brand. It has 26Employees.";
+    expect(verifyQuote("It has 26 Employees.", page, { nearCompany: { names: ["Heart and Soil"] } }).verified).toBe(true);
+  });
+});
+
 describe("normalizeForMatch", () => {
+  it("treats '&' as 'and', with or without spaces around it", () => {
+    expect(normalizeForMatch("Heart & Soil")).toBe("heart and soil");
+    expect(normalizeForMatch("Heart&Soil")).toBe("heart and soil");
+    expect(normalizeForMatch("Heart and Soil")).toBe("heart and soil");
+  });
+
   it("removes invisible characters and soft hyphens", () => {
     expect(normalizeForMatch("can­cel​led")).toBe("cancelled");
   });

@@ -22,13 +22,32 @@ function formatUsd(value: number): string {
   return `$${Math.round(value).toLocaleString("en-US")}`;
 }
 
-/** "about 1,000 employees", "about $300 million in yearly revenue", "a publicly traded company". */
-export function describeSize(detail: Pick<SizeDetail, "kind" | "value">): string {
+/** Short form for ranges, as data sites write it: "$10M", "$1.5B", "$500K". */
+function formatUsdShort(value: number): string {
+  if (value >= 1e9) return `$${Number((value / 1e9).toFixed(1))}B`;
+  if (value >= 1e6) return `$${Number((value / 1e6).toFixed(1))}M`;
+  if (value >= 1e3) return `$${Number((value / 1e3).toFixed(1))}K`;
+  return `$${Math.round(value)}`;
+}
+
+const count = (value: number) => Math.round(value).toLocaleString("en-US");
+
+/**
+ * "about 1,000 employees", "about $300 million in yearly revenue", "a publicly traded company".
+ * A range or an open range is shown as the source wrote it: "51-200 employees", "$10M+ revenue".
+ */
+export function describeSize(detail: Pick<SizeDetail, "kind" | "value" | "high" | "orMore">): string {
+  const low = detail.value ?? 0;
+  const high = detail.high ?? null;
   switch (detail.kind) {
     case "employees":
-      return `about ${Math.round(detail.value ?? 0).toLocaleString("en-US")} employees`;
+      if (high !== null) return `${count(low)}-${count(high)} employees`;
+      if (detail.orMore) return `${count(low)}+ employees`;
+      return `about ${count(low)} employees`;
     case "revenue":
-      return `about ${formatUsd(detail.value ?? 0)} in yearly revenue`;
+      if (high !== null) return `${formatUsdShort(low)}-${formatUsdShort(high)} revenue`;
+      if (detail.orMore) return `${formatUsdShort(low)}+ revenue`;
+      return `about ${formatUsd(low)} in yearly revenue`;
     case "public_company":
       return "a publicly traded company";
     case "owned_by_large_group":

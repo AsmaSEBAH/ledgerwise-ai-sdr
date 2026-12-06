@@ -42,7 +42,7 @@ export default async function ReviewPage(props: PageProps<"/review">) {
 
       {items.length === 0 ? (
         <EmptyState icon={MailCheck} title="No emails waiting for you">
-          When the assistant writes a first email to a qualified lead, it will wait here, together with the facts and
+          When the assistant writes a first email to a lead that is ready for outreach, it will wait here, together with the facts and
           sources it used. You can also ask for one from a lead&apos;s page.
         </EmptyState>
       ) : (

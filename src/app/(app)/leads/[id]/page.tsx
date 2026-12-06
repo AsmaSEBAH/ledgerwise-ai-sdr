@@ -192,12 +192,15 @@ export default async function LeadPage(props: PageProps<"/leads/[id]">) {
         <div role="note" className="flex gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950">
           <CircleAlert className="mt-0.5 size-5 shrink-0" aria-hidden />
           <div className="space-y-1 text-sm">
-            <p className="font-medium">Please check this lead before approving an email</p>
+            <p className="font-medium">
+              {lead.tier === "strong" || lead.tier === "good" ? "Please check this lead before approving an email" : "Please check this lead"}
+            </p>
             <p>
               The assistant could not confirm:{" "}
               {unclearGates.map((item) => criterionLabel(item.criterion).toLowerCase()).join(" and ")}. The lead still
-              counts as qualified, and the email review screen shows the same warning. Look at the company&apos;s
-              website, then decide.
+              fits the profile
+              {lead.tier === "strong" || lead.tier === "good" ? ", and the email review screen shows the same warning" : ""}.
+              Look at the company&apos;s website, then decide.
             </p>
           </div>
         </div>

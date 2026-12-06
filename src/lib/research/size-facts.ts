@@ -6,8 +6,12 @@ import { normalizeForMatch } from "./verify-quote";
 
 export type SizeKind = SizeDetail["kind"];
 
-/** One number found in a quote. `rangeLow` is set when it is the top of a range ("51-200"). */
-type Amount = { value: number; rangeLow: number | null };
+/**
+ * One number found in a quote.
+ * - `rangeLow` is set on the TOP of a range ("200" in "51-200"), `rangeHigh` on the LOW end ("51").
+ * - `orMore` is set when the source says "or more": "$10M+", "1,000+", "over 500", "hundreds of".
+ */
+export type Amount = { value: number; rangeLow: number | null; rangeHigh: number | null; orMore: boolean };
 
 const SCALES: Record<string, number> = {
   k: 1e3,
@@ -21,13 +25,16 @@ const SCALES: Record<string, number> = {
   billion: 1e9,
 };
 
-// "hundreds of employees" means at least 200; we keep the lowest number the words can mean.
+// "hundreds of employees" means at least 200 ("or more"); we keep the lowest number the words can mean.
 const WORD_AMOUNTS: Record<string, number> = { dozens: 24, hundreds: 200, thousands: 2000 };
 
 // "$1,200", "300", "1.5 million", "$300M", "10k". The "$" is part of the match so that in
 // "$1M-$5M" only the dash sits between the two amounts. The scale is read by scaleAfter().
 const NUMBER = /(\$\s?)?(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)/g;
 const RANGE_JOIN = /^\s*(?:-|to)\s*$/;
+// "10M+", "1,000+ employees", "500 or more", "over 500", "more than $20 million".
+const OR_MORE_AFTER = /^\s?(?:\+|or more|and (?:up|above|more)|plus)/;
+const OR_MORE_BEFORE = /(?:over|more than|at least|above|exceeding|upwards of|>)\s*$/;
 
 /**
  * The scale written right after a number, and how many characters it takes.
@@ -43,28 +50,38 @@ function scaleAfter(rest: string, money: boolean): { scale: number; length: numb
 
 /** Every number in the text, with its scale ("million") applied. Lowercase, normalized text. */
 export function amountsIn(text: string): Amount[] {
-  const found: { base: number; scale: number | null; start: number; end: number }[] = [];
+  const found: { base: number; scale: number | null; start: number; end: number; orMore: boolean }[] = [];
   for (const match of text.matchAll(NUMBER)) {
     const base = Number(match[2].replace(/,/g, ""));
     if (!Number.isFinite(base)) continue;
     const end = match.index + match[0].length;
     const scale = scaleAfter(text.slice(end), Boolean(match[1]));
-    found.push({ base, scale: scale?.scale ?? null, start: match.index, end: end + (scale?.length ?? 0) });
+    const itemEnd = end + (scale?.length ?? 0);
+    const orMore =
+      OR_MORE_AFTER.test(text.slice(itemEnd)) || OR_MORE_BEFORE.test(text.slice(Math.max(0, match.index - 20), match.index));
+    found.push({ base, scale: scale?.scale ?? null, start: match.index, end: itemEnd, orMore });
   }
 
-  const amounts: Amount[] = found.map((item) => ({ value: item.base * (item.scale ?? 1), rangeLow: null }));
+  const amounts: Amount[] = found.map((item) => ({
+    value: item.base * (item.scale ?? 1),
+    rangeLow: null,
+    rangeHigh: null,
+    orMore: item.orMore,
+  }));
   // "51-200" or "$1M to $5M": the second number is the top of a range that starts at the first.
   for (let i = 0; i + 1 < found.length; i++) {
     const [low, high] = [found[i], found[i + 1]];
     if (!RANGE_JOIN.test(text.slice(low.end, high.start))) continue;
     // "1-5 million": the scale written after the second number applies to the first one too.
     const lowValue = low.base * (low.scale ?? high.scale ?? 1);
-    amounts[i] = { value: lowValue, rangeLow: null };
-    amounts[i + 1] = { value: amounts[i + 1].value, rangeLow: lowValue };
+    const highValue = amounts[i + 1].value;
+    // Both ends know the whole range, so whichever number the model names, code keeps all of it.
+    amounts[i] = { value: lowValue, rangeLow: null, rangeHigh: highValue, orMore: false };
+    amounts[i + 1] = { value: highValue, rangeLow: lowValue, rangeHigh: null, orMore: false };
   }
 
   for (const [word, value] of Object.entries(WORD_AMOUNTS)) {
-    if (new RegExp(`\\b${word}\\b`).test(text)) amounts.push({ value, rangeLow: null });
+    if (new RegExp(`\\b${word}\\b`).test(text)) amounts.push({ value, rangeLow: null, rangeHigh: null, orMore: true });
   }
   return amounts;
 }
@@ -80,21 +97,28 @@ const REVENUE_WORDS = /(?<![a-z])(revenues?|sales|turnover|run[- ]?rate|arr|gmv)
 const PUBLIC_WORDS = /\b(publicly[- ]traded|public company|publicly listed|nyse|nasdaq|stock exchange|ipo|went public|ticker)\b/;
 const OWNED_WORDS = /\b(acquired|acquisition|acquires|bought by|purchased by|owned by|subsidiary|a division of|part of)\b/;
 
-export type SizeFactCheck = { ok: true; value: number | null } | { ok: false; reason: string };
-
 /**
- * Does the quote support this size fact? Returns the number code will use: for a range, the
- * LOWER end, so an estimate like "51-200 employees" can never make a company look bigger than
- * the page says.
+ * `value` is the number the size decision uses: for a range, the LOWER end, so an estimate like
+ * "51-200 employees" can never make a company look bigger than the page says. `high` and `orMore`
+ * keep the rest of what the source wrote, so the app can show it as written ("51-200", "$10M+").
  */
+export type SizeFactCheck =
+  | { ok: true; value: number | null; high: number | null; orMore: boolean }
+  | { ok: false; reason: string };
+
+/** Does the quote support this size fact? */
 export function checkSizeFact(kind: SizeKind, claimed: number | null, quote: string): SizeFactCheck {
   const text = normalizeForMatch(quote);
 
   if (kind === "public_company") {
-    return PUBLIC_WORDS.test(text) ? { ok: true, value: null } : { ok: false, reason: "the quote does not say the company is publicly traded" };
+    return PUBLIC_WORDS.test(text)
+      ? { ok: true, value: null, high: null, orMore: false }
+      : { ok: false, reason: "the quote does not say the company is publicly traded" };
   }
   if (kind === "owned_by_large_group") {
-    return OWNED_WORDS.test(text) ? { ok: true, value: null } : { ok: false, reason: "the quote does not say who owns the company" };
+    return OWNED_WORDS.test(text)
+      ? { ok: true, value: null, high: null, orMore: false }
+      : { ok: false, reason: "the quote does not say who owns the company" };
   }
 
   const words = kind === "employees" ? PEOPLE_WORDS : REVENUE_WORDS;
@@ -105,5 +129,7 @@ export function checkSizeFact(kind: SizeKind, claimed: number | null, quote: str
 
   const match = amountsIn(text).find((amount) => sameNumber(claimed, amount.value));
   if (!match) return { ok: false, reason: "the number is not in the quote" };
-  return { ok: true, value: match.rangeLow ?? match.value };
+  const low = match.rangeLow ?? match.value;
+  const high = match.rangeHigh ?? (match.rangeLow !== null ? match.value : null);
+  return { ok: true, value: low, high, orMore: match.orMore };
 }

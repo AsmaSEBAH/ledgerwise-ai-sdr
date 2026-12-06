@@ -8,39 +8,23 @@ import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { leadCounts, listLeads, type LeadTab } from "@/lib/leads/queries";
+import { LEAD_TABS, readTab, type LeadTab } from "@/lib/leads/definitions";
+import { leadCounts, listLeads } from "@/lib/leads/queries";
 import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Leads" };
 
-const TABS: { tab: LeadTab; label: string }[] = [
-  { tab: "qualified", label: "Qualified" },
-  { tab: "review", label: "To check" },
-  { tab: "all", label: "All" },
-];
-
-const EMPTY_TEXT: Record<LeadTab, { title: string; body: string }> = {
-  qualified: {
-    title: "No qualified leads yet",
-    body: "Companies rated Strong fit or Good fit will appear here. If their location or online store is not confirmed yet, they carry a \"Check\" badge.",
-  },
-  review: {
-    title: "Nothing to check",
-    body: "Qualified companies whose location or online store the assistant could not confirm are listed here, so a person can check them.",
-  },
-  all: {
-    title: "No leads yet",
-    body: "Researched companies will appear here with their fit score, the reasons for that score and a link to every source.",
-  },
+const EMPTY_BODY: Record<LeadTab, string> = {
+  ready: "Companies rated Strong fit or Good fit will appear here. If their location or online store is not confirmed yet, they carry a \"Check\" badge.",
+  lower: "Companies that match the profile but score lower will appear here.",
+  review: "Companies that match the profile but whose location or online store could not be confirmed are listed here, so a person can check them.",
+  not_a_fit: "Companies that are too big, outside the US, not selling online or a very low score will appear here, with the reason.",
+  all: "Researched companies will appear here with their fit score, the reasons for that score and a link to every source.",
 };
-
-function readTab(value: string | string[] | undefined): LeadTab {
-  return value === "review" || value === "all" ? value : "qualified";
-}
 
 function tabHref(tab: LeadTab, query: string): string {
   const params = new URLSearchParams();
-  if (tab !== "qualified") params.set("tab", tab);
+  if (tab !== "ready") params.set("tab", tab);
   if (query) params.set("q", query);
   const text = params.toString();
   return text ? `/leads?${text}` : "/leads";
@@ -51,6 +35,7 @@ export default async function LeadsPage(props: PageProps<"/leads">) {
   const tab = readTab(searchParams.tab);
   const query = typeof searchParams.q === "string" ? searchParams.q.slice(0, 100) : "";
   const [leads, counts] = await Promise.all([listLeads({ tab, query }), leadCounts()]);
+  const current = LEAD_TABS.find((item) => item.tab === tab)!;
 
   return (
     <>
@@ -59,9 +44,17 @@ export default async function LeadsPage(props: PageProps<"/leads">) {
         description="Online brands the assistant has researched, each with a fit score and the facts behind it."
       />
 
+      <p className="text-sm" aria-label="Lead totals">
+        <span className="font-semibold tabular-nums">{counts.fits}</span> {counts.fits === 1 ? "company fits" : "companies fit"} the profile
+        <span className="mx-2 text-muted-foreground" aria-hidden>
+          ·
+        </span>
+        <span className="font-semibold tabular-nums">{counts.ready}</span> ready for outreach
+      </p>
+
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <nav aria-label="Filter leads" className="inline-flex w-fit rounded-lg border bg-card p-1">
-          {TABS.map(({ tab: value, label }) => (
+        <nav aria-label="Filter leads" className="flex w-fit flex-wrap rounded-lg border bg-card p-1">
+          {LEAD_TABS.map(({ tab: value, label }) => (
             <Link
               key={value}
               href={tabHref(value, query)}
@@ -77,7 +70,7 @@ export default async function LeadsPage(props: PageProps<"/leads">) {
         </nav>
 
         <form action="/leads" method="get" role="search" className="flex gap-2">
-          {tab !== "qualified" ? <input type="hidden" name="tab" value={tab} /> : null}
+          {tab !== "ready" ? <input type="hidden" name="tab" value={tab} /> : null}
           <Input
             name="q"
             defaultValue={query}
@@ -91,6 +84,8 @@ export default async function LeadsPage(props: PageProps<"/leads">) {
           </Button>
         </form>
       </div>
+
+      <p className="text-sm text-muted-foreground">{current.line}</p>
 
       {query ? (
         <p className="text-sm text-muted-foreground">
@@ -107,8 +102,8 @@ export default async function LeadsPage(props: PageProps<"/leads">) {
             No company name or website in this list contains “{query}”.
           </EmptyState>
         ) : (
-          <EmptyState icon={tab === "review" ? CircleAlert : Building2} title={EMPTY_TEXT[tab].title}>
-            {EMPTY_TEXT[tab].body}
+          <EmptyState icon={tab === "review" ? CircleAlert : Building2} title={current.emptyTitle}>
+            {EMPTY_BODY[tab]}
           </EmptyState>
         )
       ) : (
@@ -134,6 +129,7 @@ export default async function LeadsPage(props: PageProps<"/leads">) {
                       {lead.name}
                     </Link>
                     <div className="text-xs text-muted-foreground">{lead.domain}</div>
+                    {lead.tier === "not_a_fit" ? <div className="mt-1 max-w-sm whitespace-normal text-xs text-muted-foreground">{lead.summary}</div> : null}
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-2">
@@ -155,7 +151,8 @@ export default async function LeadsPage(props: PageProps<"/leads">) {
                     )}
                   </TableCell>
                   <TableCell className="pr-4">
-                    <CheckBadges checks={lead.checks} />
+                    {/* A lead that is already Not a fit needs no check. */}
+                    <CheckBadges checks={lead.tier === "not_a_fit" ? [] : lead.checks} />
                   </TableCell>
                 </TableRow>
               ))}

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ArrowRight, Building2, CalendarCheck, CircleAlert, MailCheck, MessagesSquare, Sun } from "lucide-react";
+import { ArrowRight, Building2, CalendarCheck, CircleAlert, MailCheck, MessagesSquare, Sun, Target } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -89,21 +89,30 @@ export default async function TodayPage() {
             />
           </section>
 
-          <section aria-label="Leads" className="grid gap-4 sm:grid-cols-2">
+          <section aria-label="Leads" className="grid gap-4 md:grid-cols-3">
             <ActionCard
               icon={Building2}
-              label="Qualified leads"
-              count={counts.qualified}
-              text="Strong or Good fit, with no requirement that failed."
+              label="Ready for outreach"
+              count={counts.ready}
+              text="Strong or Good fits. The assistant writes a first email for each one."
               href="/leads"
-              linkText="See qualified leads"
-              emptyText="No qualified leads yet."
+              linkText="See them"
+              emptyText="No leads are ready yet."
+            />
+            <ActionCard
+              icon={Target}
+              label="Fit the profile"
+              count={counts.fits}
+              text="US online brands of the right size: the ready ones plus the lower-priority fits."
+              href="/leads?tab=lower"
+              linkText="See the lower-priority fits"
+              emptyText="No companies fit yet."
             />
             <ActionCard
               icon={CircleAlert}
               label="Leads to check"
               count={counts.review}
-              text="Qualified companies where the assistant could not confirm a basic fact, such as their location. A quick look decides."
+              text="Fits where the assistant could not confirm a basic fact, such as their location. A quick look decides."
               href="/leads?tab=review"
               linkText="Check them"
               emptyText="Nothing to check right now."

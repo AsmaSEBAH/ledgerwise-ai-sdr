@@ -30,7 +30,9 @@ async function main() {
   const paths = [
     "/",
     "/leads",
+    "/leads?tab=lower",
     "/leads?tab=review",
+    "/leads?tab=not_a_fit",
     "/leads?tab=all",
     ...leadIds.map((id) => `/leads/${id}`),
     "/review",

@@ -78,12 +78,17 @@ export type CriterionJudgment = {
  *   employees / revenue: `value` is the number of people, or yearly revenue in US dollars (for a
  *   range, the lower end); public_company / owned_by_large_group: `value` is null.
  *   estimate: the number comes from a page the company did not write (a data site, an article).
+ *   high / orMore (Phase 2d, optional so older rows stay valid): the rest of what the source wrote.
+ *   "51-200 employees" → value 51, high 200. "$10M+" → value 10000000, orMore true. The size
+ *   decision still uses `value` (the lower end); the app shows the range as the source wrote it.
  */
 export const SIZE_KINDS = ["employees", "revenue", "public_company", "owned_by_large_group"] as const;
 export type SizeDetail = {
   kind: (typeof SIZE_KINDS)[number];
   value: number | null;
   estimate: boolean;
+  high?: number | null;
+  orMore?: boolean;
 };
 
 /** The result of one automatic check on an email draft (for example "no prices"). */

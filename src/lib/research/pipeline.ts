@@ -3,7 +3,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { isDailyQuotaUsedUp } from "@/lib/ai/run-chain";
 import { getDb } from "@/lib/db";
 import { candidates, companies, contacts, evidence, events, qualifications } from "@/lib/db/schema";
-import { qualifyCompany } from "@/lib/qualify/qualify-company";
+import { qualifyCompany, requalifyFromSaved } from "@/lib/qualify/qualify-company";
 import { TIER_LABELS } from "@/lib/qualify/rubric";
 import type { Tier } from "@/lib/qualify/score";
 import { hideSecrets } from "@/lib/secrets";
@@ -20,6 +20,8 @@ import {
 import { mentionsCompany } from "./excerpt";
 import { fetchDirect } from "./fetch-page";
 import { loadAboutPage, loadHomepage, loadPage, loadSavedPage, savePage, type LoadedPage, type PageKind } from "./pages";
+import { SAME_BUSINESS_VERSION } from "./same-business";
+import { checkSameBusiness, type SameBusinessOutcome } from "./same-business-check";
 import { detectShopify, shopifyFact } from "./shopify";
 import { isTavilyFatal, tavilySearch } from "./tavily";
 import { findOfficialWebsite } from "./website";
@@ -32,6 +34,9 @@ const SIZE_CHECKED = "research.size_checked";
 // Which version of the size checks a company was checked with; an older one counts as not done.
 // Version 1 read glued data-site text ("$38.1Mper year", "152Employees") wrongly and rejected it.
 const SIZE_CHECK_VERSION = 2;
+
+/** events.action of a finished same-business check (Phase 2d): which companies still need one. */
+const SAME_BUSINESS_CHECKED = "research.same_business_checked";
 
 /** Saved on a company that was cut off by the daily AI quota; the next run starts with it. */
 const QUOTA_NOTE = "The free AI quota for today ran out while researching this company. The next run starts with it.";
@@ -146,6 +151,29 @@ async function checkSize(company: CompanyRef, knownPages: LoadedPage[], log: (li
   return outcome;
 }
 
+/**
+ * The same-business check (Phase 2d): every fact that came from a search result or a page someone
+ * else wrote must be about THE SAME business as the company's website, or it is not used.
+ */
+async function checkThirdPartyFacts(company: CompanyRef, log: (line: string) => void): Promise<SameBusinessOutcome> {
+  const outcome = await checkSameBusiness(company);
+  log(
+    `    same-business check: ${outcome.checked} fact${outcome.checked === 1 ? "" : "s"} from other websites checked, ${outcome.rejected} rejected` +
+      outcome.removed.map((item) => `\n      removed: ${item.fact} (${item.sourceUrl}) - ${item.reason}`).join(""),
+  );
+  return outcome;
+}
+
+function sameBusinessEvent(companyId: number, outcome: SameBusinessOutcome, extra: Record<string, unknown> = {}) {
+  return {
+    actor: "agent" as const,
+    action: SAME_BUSINESS_CHECKED,
+    reason: `Same-business check: ${outcome.checked} fact${outcome.checked === 1 ? "" : "s"} from other websites checked, ${outcome.rejected} not used.`,
+    companyId,
+    data: { version: SAME_BUSINESS_VERSION, checked: outcome.checked, rejected: outcome.rejected, removed: outcome.removed, ...extra },
+  };
+}
+
 function sizeOfResult(result: { criteria: { criterion: string; verdict: "yes" | "no" | "unknown"; reason: string }[] }) {
   const size = result.criteria.find((item) => item.criterion === "size_fits");
   return size ? { verdict: size.verdict, reason: size.reason } : undefined;
@@ -219,12 +247,16 @@ export async function researchCompany(company: Company, source: SourceInfo, log:
   // Size: a company that is clearly too big already has a finance team (Not a fit).
   await checkSize(ref, pages, log);
 
-  const result = await qualifyCompany(ref);
+  // Last check before the facts are judged: do the facts from other websites describe THIS business?
+  const sameBusiness = await checkThirdPartyFacts(ref, log);
+
+  const result = await qualifyCompany(ref, { after: "new research" });
   await db
     .update(companies)
     .set({ researchStatus: "done", researchError: null, researchedAt: new Date() })
     .where(eq(companies.id, company.id));
   await db.insert(events).values([
+    sameBusinessEvent(company.id, sameBusiness),
     {
       actor: "agent",
       action: "research.company_done",
@@ -355,16 +387,69 @@ export async function recheckSize(company: Company, log: (line: string) => void)
   const pages = await savedPagesOf(company);
   log(`    re-read ${pages.length} saved page${pages.length === 1 ? "" : "s"} (nothing fetched again)`);
   await checkSize(ref, pages, log);
-  const result = await qualifyCompany(ref);
+  // The size facts are new, and they come from other websites: same question as in a new research.
+  const sameBusiness = await checkThirdPartyFacts(ref, log);
+  const result = await qualifyCompany(ref, { after: "the size check" });
   const size = sizeOfResult(result);
-  await db.insert(events).values({
-    actor: "agent",
-    action: SIZE_CHECKED,
-    reason: `Size check (company researched before it existed): ${size?.reason ?? "no answer"}`,
-    companyId: company.id,
-    data: { version: SIZE_CHECK_VERSION, before: before ?? null, after: { tier: result.tier, score: result.score } },
-  });
+  await db.insert(events).values([
+    sameBusinessEvent(company.id, sameBusiness, { during: "size check" }),
+    {
+      actor: "agent",
+      action: SIZE_CHECKED,
+      reason: `Size check (company researched before it existed): ${size?.reason ?? "no answer"}`,
+      companyId: company.id,
+      data: { version: SIZE_CHECK_VERSION, before: before ?? null, after: { tier: result.tier, score: result.score } },
+    },
+  ]);
   return { name: company.name, domain: company.domain, before: before ?? null, after: { tier: result.tier, score: result.score }, size };
+}
+
+// ---------- Same-business check of companies researched before it existed ----------
+
+export type SameBusinessReport = {
+  name: string;
+  domain: string;
+  checked: number;
+  rejected: number;
+  removed: SameBusinessOutcome["removed"];
+  before: { tier: Tier; score: number } | null;
+  after: { tier: Tier; score: number } | null;
+};
+
+/** Finished companies whose facts from other websites were never checked, or checked with an older question. */
+export async function companiesWithoutSameBusinessCheck(): Promise<Company[]> {
+  const db = getDb();
+  const checked = await db
+    .select({ companyId: events.companyId, version: sql<number>`coalesce((${events.data}->>'version')::int, 1)` })
+    .from(events)
+    .where(eq(events.action, SAME_BUSINESS_CHECKED));
+  const ids = new Set(checked.filter((row) => row.version >= SAME_BUSINESS_VERSION).map((row) => row.companyId));
+  const done = await db.select().from(companies).where(eq(companies.researchStatus, "done")).orderBy(companies.id);
+  return done.filter((company) => !ids.has(company.id));
+}
+
+/**
+ * Checks the facts already saved for a company (no page is fetched, only saved text is read). When
+ * facts were removed, the company is qualified again from its earlier answers, without a model call:
+ * an answer that relied on a removed fact becomes "not confirmed" (see requalifyFromSaved).
+ */
+export async function recheckSameBusiness(company: Company, log: (line: string) => void): Promise<SameBusinessReport> {
+  const db = getDb();
+  const ref: CompanyRef = { id: company.id, name: company.name, domain: company.domain };
+  const [before] = await db
+    .select({ tier: qualifications.tier, score: qualifications.score })
+    .from(qualifications)
+    .where(eq(qualifications.companyId, company.id))
+    .limit(1);
+
+  const outcome = await checkThirdPartyFacts(ref, log);
+  let after: { tier: Tier; score: number } | null = before ?? null;
+  if (outcome.rejected > 0) {
+    const result = await requalifyFromSaved(ref, { after: "the same-business check" });
+    if (result) after = { tier: result.tier, score: result.score };
+  }
+  await db.insert(events).values(sameBusinessEvent(company.id, outcome, { during: "re-check of saved facts", before: before ?? null, after }));
+  return { name: company.name, domain: company.domain, checked: outcome.checked, rejected: outcome.rejected, removed: outcome.removed, before: before ?? null, after };
 }
 
 /** Marks a company as failed with a plain-English reason. One failure never stops the run. */

@@ -15,6 +15,7 @@ export function normalizeForMatch(text: string): string {
     .replace(/[“”„‟″«»]/g, '"')
     .replace(/[‐-―−]/g, "-") // hyphen, non-breaking hyphen, en dash, em dash, minus
     .replace(/…/g, "...")
+    .replace(/\s*&\s*/g, " and ") // "Heart & Soil" and "Heart and Soil" are the same name
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -55,13 +56,50 @@ function allPositions(haystack: string, needle: string): number[] {
   return positions;
 }
 
+/** A piece of the (normalized) page: where it starts and ends. */
+type Span = readonly [start: number, end: number];
+
+/**
+ * The page without its spaces, and where each remaining character sat in the page. Data sites glue
+ * words together ("26Employees", "$3.6Mper year"), so a quote copied with normal spaces only matches
+ * the page when spaces are ignored. ONLY spaces are ignored: every other character of the quote must
+ * still appear on the page, in the same order.
+ */
+type Squashed = { text: string; origin: number[] };
+
+function squash(text: string): Squashed {
+  const origin: number[] = [];
+  const kept: string[] = [];
+  for (let i = 0; i < text.length; i++) {
+    // A space between two digits stays: "2 6" must never become the number 26.
+    const betweenDigits = /\d/.test(text[i - 1] ?? "") && /\d/.test(text[i + 1] ?? "");
+    if (text[i] === " " && !betweenDigits) continue;
+    kept.push(text[i]);
+    origin.push(i);
+  }
+  return { text: kept.join(""), origin };
+}
+
+/**
+ * Every place where `needle` appears on the page, as spans of the page itself. With `loose` (the
+ * squashed page) and no exact match, spaces are ignored; the spans are mapped back to the page's own
+ * positions, so distances stay measured in real characters.
+ */
+function spansOf(page: string, needle: string, loose: Squashed | null): Span[] {
+  if (!needle) return [];
+  const exact = allPositions(page, needle).map((start) => [start, start + needle.length] as const);
+  if (exact.length > 0 || !loose) return exact;
+  const squashedNeedle = squash(needle).text;
+  if (!squashedNeedle) return [];
+  return allPositions(loose.text, squashedNeedle).map(
+    (start) => [loose.origin[start], loose.origin[start + squashedNeedle.length - 1] + 1] as const,
+  );
+}
+
 /** Is any copy of the quote close to any mention of the company? */
-function isNearCompany(page: string, quote: string, names: string[], maxDistance: number): boolean {
-  const quoteSpans = allPositions(page, quote).map((start) => [start, start + quote.length] as const);
+function isNearCompany(page: string, quoteSpans: Span[], names: string[], maxDistance: number, loose: Squashed | null): boolean {
   for (const rawName of names) {
-    const name = normalizeForMatch(rawName);
-    for (const start of allPositions(page, name)) {
-      const end = start + name.length;
+    for (const [start, end] of spansOf(page, normalizeForMatch(rawName), loose)) {
       for (const [quoteStart, quoteEnd] of quoteSpans) {
         const distance = Math.max(quoteStart - end, start - quoteEnd, 0);
         if (distance <= maxDistance) return true;
@@ -78,7 +116,14 @@ export function verifyQuote(quote: string, pageText: string, options: VerifyOpti
   if (wanted.length > MAX_QUOTE_LENGTH) return { verified: false, reason: "the quote is too long" };
 
   const page = normalizeForMatch(pageText);
-  if (!page.includes(wanted)) return { verified: false, reason: "the quote was not found on the page" };
+  let quoteSpans = spansOf(page, wanted, null);
+  // Not found as written: try again ignoring spaces (built only when needed, pages can be long).
+  let loose: Squashed | null = null;
+  if (quoteSpans.length === 0) {
+    loose = squash(page);
+    quoteSpans = spansOf(page, wanted, loose);
+  }
+  if (quoteSpans.length === 0) return { verified: false, reason: "the quote was not found on the page" };
 
   if (options.mustContain && !wanted.includes(normalizeForMatch(options.mustContain))) {
     return { verified: false, reason: "the person's name is not in the quote" };
@@ -86,7 +131,7 @@ export function verifyQuote(quote: string, pageText: string, options: VerifyOpti
 
   if (options.nearCompany) {
     const { names, maxDistance = MAX_DISTANCE_FROM_COMPANY_NAME } = options.nearCompany;
-    if (!isNearCompany(page, wanted, names, maxDistance)) {
+    if (!isNearCompany(page, quoteSpans, names, maxDistance, loose)) {
       return { verified: false, reason: "the quote is not close to a mention of the company on that page" };
     }
   }

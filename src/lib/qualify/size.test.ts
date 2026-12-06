@@ -19,6 +19,17 @@ describe("describeSize and sizeSource", () => {
     expect(describeSize({ kind: "public_company", value: null })).toBe("a publicly traded company");
   });
 
+  it("shows a range as the source writes it (the decision still uses the lower end)", () => {
+    expect(describeSize({ kind: "employees", value: 51, high: 200 })).toBe("51-200 employees");
+    expect(describeSize({ kind: "employees", value: 1000, orMore: true })).toBe("1,000+ employees");
+    expect(describeSize({ kind: "revenue", value: 10_000_000, orMore: true })).toBe("$10M+ revenue");
+    expect(describeSize({ kind: "revenue", value: 1_000_000, high: 5_000_000 })).toBe("$1M-$5M revenue");
+    expect(describeSize({ kind: "revenue", value: 1_500_000, high: 25_000_000 })).toBe("$1.5M-$25M revenue");
+    expect(describeSize({ kind: "revenue", value: 500_000, high: 900_000 })).toBe("$500K-$900K revenue");
+    // A fact saved before ranges existed has no high / orMore and reads as before.
+    expect(describeSize({ kind: "employees", value: 51 })).toBe("about 51 employees");
+  });
+
   it("labels numbers from other people's pages as estimates, with the site", () => {
     expect(sizeSource({ estimate: true, sourceUrl: "https://www.zippia.com/x/" })).toBe("estimate from zippia.com");
     expect(sizeSource({ estimate: false, sourceUrl: "https://brand.com/about" })).toBe("from brand.com");
@@ -58,6 +69,19 @@ describe("decideSize", () => {
   it("a public company or one owned by a large group is too big", () => {
     expect(decideSize([fact({ kind: "public_company", value: null })]).verdict).toBe("no");
     expect(decideSize([fact({ kind: "owned_by_large_group", value: null })]).verdict).toBe("no");
+  });
+
+  it("decides with the LOWER end of a range, and says the range in the reason", () => {
+    // 51-200 employees: the lower end (51) is above 50 but not above 100, so it is neither a fit nor too big.
+    const straddling = decideSize([fact({ value: 51, high: 200 })]);
+    expect(straddling.verdict).toBe("unknown");
+    expect(straddling.reason).toContain("51-200 employees (estimate from zippia.com)");
+    // 11-50 employees fits; 101-250 is too big.
+    expect(decideSize([fact({ value: 11, high: 50 })]).verdict).toBe("yes");
+    const tooBig = decideSize([fact({ value: 101, high: 250 })]);
+    expect(tooBig).toMatchObject({ verdict: "no", tooBigBecause: "101-250 employees (estimate from zippia.com)" });
+    // "$10M+" keeps using $10M.
+    expect(decideSize([fact({ kind: "revenue", value: 10_000_000, orMore: true })]).verdict).toBe("yes");
   });
 
   it("when facts disagree, any 'too big' fact wins", () => {
