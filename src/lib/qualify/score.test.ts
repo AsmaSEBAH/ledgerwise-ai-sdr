@@ -5,7 +5,17 @@ import { computeQualification, isQualified, sumPoints, tierForScore, type LlmJud
 // Evidence IDs 1-10 are verified evidence of the company in these tests.
 const VERIFIED = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
-function judge(verdicts: Partial<Record<LlmCriterionKey, Verdict>>): LlmJudgment[] {
+// size_fits is decided by code (size.ts), not judged by the model; the helpers turn it into `size`.
+type Verdicts = Partial<Record<LlmCriterionKey | "size_fits", Verdict>>;
+
+const TOO_BIG = "about 500 employees (estimate from zippia.com)";
+
+function sizeFrom(verdict: Verdict = "unknown"): ScoreInput["size"] {
+  if (verdict === "unknown") return { verdict, reason: "No size found.", evidenceIds: [], tooBigBecause: null };
+  return { verdict, reason: `Size: ${verdict}.`, evidenceIds: [10], tooBigBecause: verdict === "no" ? TOO_BIG : null };
+}
+
+function judge(verdicts: Verdicts): LlmJudgment[] {
   return LLM_CRITERIA.map((criterion, index) => ({
     criterion,
     verdict: verdicts[criterion] ?? "unknown",
@@ -15,8 +25,15 @@ function judge(verdicts: Partial<Record<LlmCriterionKey, Verdict>>): LlmJudgment
   }));
 }
 
-function input(verdicts: Partial<Record<LlmCriterionKey, Verdict>>, extra: Partial<ScoreInput> = {}): ScoreInput {
-  return { judgments: judge(verdicts), verifiedEvidenceIds: VERIFIED, contact: null, shopifyEvidenceId: null, ...extra };
+function input(verdicts: Verdicts, extra: Partial<ScoreInput> = {}): ScoreInput {
+  return {
+    judgments: judge(verdicts),
+    verifiedEvidenceIds: VERIFIED,
+    contact: null,
+    shopifyEvidenceId: null,
+    size: sizeFrom(verdicts.size_fits),
+    ...extra,
+  };
 }
 
 const CONTACT = { name: "Maria Alvarez", role: "Founder", evidenceId: 9 };
@@ -140,7 +157,7 @@ describe("tiers", () => {
 
   // Every weight is a multiple of 5, so real scores move in steps of 5. These are exact combinations
   // (gates confirmed in all of them) that land on each side of each edge.
-  const tierCases: { name: string; verdicts: Partial<Record<LlmCriterionKey, Verdict>>; score: number; tier: string }[] = [
+  const tierCases: { name: string; verdicts: Verdicts; score: number; tier: string }[] = [
     {
       name: "size unknown 10 + why-now capped 40 + direct 15 + marketplace 5",
       verdicts: { size_fits: "unknown", hiring_finance_ops: "yes", recent_funding: "yes", new_channel: "yes", sells_direct_online: "yes", amazon_or_wholesale: "yes" },
@@ -202,7 +219,7 @@ describe("evidence rules", () => {
   });
 
   it("a gate that says no without evidence becomes unknown (needs review), not Not a fit", () => {
-    const judgments = judge({ us_based: "no", sells_online: "yes", size_fits: "yes", hiring_finance_ops: "yes", sells_direct_online: "yes" }).map((item) =>
+    const judgments = judge({ us_based: "no", sells_online: "yes", hiring_finance_ops: "yes", sells_direct_online: "yes" }).map((item) =>
       item.criterion === "us_based" ? { ...item, evidenceIds: [] } : item,
     );
     const result = computeQualification({ ...input({}), judgments, contact: CONTACT });
@@ -282,5 +299,44 @@ describe("isQualified", () => {
     );
     expect(result.needsReview).toBe(true);
     expect(isQualified(result.tier)).toBe(true);
+  });
+});
+
+describe("size (decided by code)", () => {
+  it("a company that is clearly too big is Not a fit, whatever else scores, and the summary says why", () => {
+    // The ButcherBox case: Shopify store, retail launch, founder named, and far too big.
+    const result = computeQualification(
+      input(
+        { ...GATES_YES, sells_direct_online: "yes", amazon_or_wholesale: "yes", new_channel: "yes", hiring_finance_ops: "yes", size_fits: "no" },
+        { contact: CONTACT },
+      ),
+    );
+    expect(result.score).toBeGreaterThanOrEqual(70); // the points are still shown
+    expect(result.tier).toBe("not_a_fit");
+    expect(isQualified(result.tier)).toBe(false);
+    expect(result.needsReview).toBe(false);
+    expect(result.summary).toBe(`Not a fit: too big for Ledgerwise, ${TOO_BIG}.`);
+    expect(result.criteria.find((item) => item.criterion === "size_fits")).toMatchObject({ verdict: "no", points: 0, evidenceIds: [10] });
+  });
+
+  it("names every reason when a gate fails too", () => {
+    const result = computeQualification(input({ us_based: "no", sells_online: "yes", size_fits: "no" }));
+    expect(result.summary).toBe(`Not a fit: does not appear to be based in the US and too big for Ledgerwise, ${TOO_BIG}.`);
+  });
+
+  it("an unknown size earns 10 points and raises no warning", () => {
+    const result = computeQualification(input({ ...GATES_YES, sells_direct_online: "yes", hiring_finance_ops: "yes" }, { contact: CONTACT }));
+    expect(pointsOf(result, "size_fits")).toBe(10);
+    expect(result.needsReview).toBe(false);
+    expect(result.tier).toBe("good"); // 15 + 10 + 20 + 15 = 60
+  });
+
+  it("'too big' without verified evidence behind it is not an answer: unknown, not a rejection", () => {
+    const result = computeQualification({
+      ...input({ ...GATES_YES, sells_direct_online: "yes", hiring_finance_ops: "yes" }, { contact: CONTACT }),
+      size: { verdict: "no", reason: "Too big.", evidenceIds: [999], tooBigBecause: TOO_BIG },
+    });
+    expect(result.criteria.find((item) => item.criterion === "size_fits")).toMatchObject({ verdict: "unknown", points: 10 });
+    expect(result.tier).toBe("good");
   });
 });

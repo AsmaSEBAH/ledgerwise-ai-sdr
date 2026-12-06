@@ -4,18 +4,21 @@ import { z } from "zod";
 import { generateStructured } from "@/lib/ai/generate";
 import { untrustedBlock } from "@/lib/ai/untrusted";
 import { getDb } from "@/lib/db";
-import { contacts, evidence } from "@/lib/db/schema";
+import { contacts, evidence, SIZE_KINDS } from "@/lib/db/schema";
+import { describeSize, sizeSource } from "@/lib/qualify/size";
 import { nameKey } from "./domain";
 import { excerptAround, firstChars } from "./excerpt";
 import type { LoadedPage } from "./pages";
 import { roleMatches, roleSupportedByQuote } from "./people";
+import { checkSizeFact } from "./size-facts";
 import { verifyQuote, type VerifyOptions } from "./verify-quote";
 
 // Evidence: the model reads the pages and proposes facts, each with an exact quote.
 // Code then checks every quote against the saved page text. A fact whose quote is not found is
 // stored as rejected (with the reason), counted in the run summary, and never shown or used.
 
-const FACT_CATEGORIES = ["location", "products", "sales_channels", "size", "funding", "hiring", "expansion"] as const;
+// "size" is not here: it has its own pass (extractSize), whose numbers code checks and compares.
+const FACT_CATEGORIES = ["location", "products", "sales_channels", "funding", "hiring", "expansion"] as const;
 
 const personSchema = z.object({
   name: z.string().describe("Full name, as written on the page"),
@@ -47,6 +50,24 @@ const locationSchema = z.object({
   facts: z.array(
     z.object({
       fact: z.string().describe("One plain-English sentence saying where the company is based"),
+      quote: z.string().describe("Exact text copied from the page"),
+      page: z.string().describe("Label of the page the quote comes from, e.g. P1"),
+    }),
+  ),
+});
+
+const sizeSchema = z.object({
+  facts: z.array(
+    z.object({
+      kind: z.enum(SIZE_KINDS),
+      number: z
+        .number()
+        .nullable()
+        .describe(
+          "employees: the number of people. revenue: yearly revenue in US dollars, as a plain number (25000000 for $25 million). " +
+            "For a range, the LOWER end. null for public_company and owned_by_large_group.",
+        ),
+      fact: z.string().describe("One plain-English sentence saying what the quote proves"),
       quote: z.string().describe("Exact text copied from the page"),
       page: z.string().describe("Label of the page the quote comes from, e.g. P1"),
     }),
@@ -110,6 +131,22 @@ Only the place of THIS company. Pages may be about other companies, or about a d
 ${QUOTE_RULES}
 
 At most 3 facts. Return an empty list if no page says where the company is based.`;
+}
+
+function sizeInstructions(company: CompanyRef): string {
+  return `You look for ONE thing about the company "${company.name}" (website ${company.domain}): how big it is. The block "about" (when there is one) says what this company sells, to help you tell it apart from other businesses with the same name.
+
+Kinds of facts:
+- employees: how many people work there (a number, a range like "51-200", or words like "hundreds of employees" = 200).
+- revenue: yearly revenue or sales in US dollars. NEVER a funding round, an investment or a valuation.
+- public_company: the company itself is publicly traded (listed on a stock exchange).
+- owned_by_large_group: the company itself was bought by, or belongs to, a large company or a private-equity group.
+
+Only facts about THIS company. Many pages (data sites, lists, articles) talk about other companies, and some are about a different business that shares the name (other products, another website): ignore those. Data sites often give rough estimates; that is fine, we label them as estimates.
+
+${QUOTE_RULES}
+
+At most 4 facts. Return an empty list if no page says how big the company is.`;
 }
 
 /** Names the company goes by on a page: its name, and its domain without the ending ("hearthcandles"). */
@@ -295,6 +332,80 @@ export async function extractLocation(company: CompanyRef, pages: LoadedPage[]):
     labeled,
     answer.facts.map((item) => ({ ...item, category: "location" as const })),
   );
+}
+
+export type SizeOutcome = { verified: number; rejected: number };
+
+/**
+ * The size pass: reads the pages for employee counts, revenue, or signs of a large company. Each
+ * fact must pass the usual quote check (on the page, and near the company's name on other people's
+ * pages), and code must find the claimed number in the quote. Code writes the fact sentence, so a
+ * number from someone else's page is always labeled as an estimate with its site.
+ * Earlier size facts of the company are replaced, so running it again never piles them up.
+ */
+export async function extractSize(company: CompanyRef, pages: LoadedPage[], whatItSells: string | null): Promise<SizeOutcome> {
+  const db = getDb();
+  const labeled = labelPages(pages);
+  const answer =
+    pages.length === 0
+      ? { facts: [] }
+      : await generateStructured({
+          purpose: "extract_size",
+          schema: sizeSchema,
+          instructions: sizeInstructions(company),
+          // The "about" sentence was written from web text, so it stays inside an untrusted block too.
+          prompt: [whatItSells ? untrustedBlock({ id: "about" }, whatItSells) : null, pagesPrompt(company, labeled)]
+            .filter(Boolean)
+            .join("\n\n"),
+          companyId: company.id,
+        });
+
+  const rows: EvidenceRow[] = [];
+  const seen = new Set<string>();
+  for (const item of answer.facts.slice(0, 8)) {
+    const page = labeled.get(item.page.trim().toUpperCase());
+    const quote = item.quote.trim().slice(0, 1000);
+    const duplicateKey = `${item.kind}|${quote.toLowerCase()}`;
+    if (seen.has(duplicateKey)) continue;
+    seen.add(duplicateKey);
+
+    const base = {
+      category: "size" as const,
+      fact: item.fact.trim().slice(0, 400),
+      quote,
+      sourceUrl: page?.url ?? `(the model named a page we did not give it: ${item.page.slice(0, 20)})`,
+      sourceTitle: page?.title ?? null,
+    };
+    if (!page) {
+      rows.push(rejectedRow(company, base, "the quote names a page we did not give the model"));
+      continue;
+    }
+    const quoteCheck = verifyQuote(item.quote, page.text, verifyOptions(company, page));
+    if (!quoteCheck.verified) {
+      rows.push(rejectedRow(company, base, quoteCheck.reason));
+      continue;
+    }
+    const numberCheck = checkSizeFact(item.kind, item.number, item.quote);
+    if (!numberCheck.ok) {
+      rows.push(rejectedRow(company, base, numberCheck.reason));
+      continue;
+    }
+    // Only a page the company did not write (a data site, an article) gives an estimate.
+    const estimate = page.kind === "article" || page.kind === "search_result";
+    const sizeDetail = { kind: item.kind, value: numberCheck.value, estimate };
+    // Code writes the sentence for numbers, so the label and the number are always the checked ones.
+    const fact =
+      item.kind === "employees" || item.kind === "revenue"
+        ? `${describeSize(sizeDetail)} (${sizeSource({ estimate, sourceUrl: page.url })}).`
+        : `${base.fact.replace(/\.\s*$/, "")} (${sizeSource({ estimate: false, sourceUrl: page.url })}).`;
+    rows.push({ ...base, fact: fact.charAt(0).toUpperCase() + fact.slice(1), companyId: company.id, verified: true, rejectionReason: null, sizeDetail });
+  }
+
+  // Replace the earlier size facts only now that the new answer is in: a failed call keeps the old ones.
+  await db.delete(evidence).where(and(eq(evidence.companyId, company.id), eq(evidence.category, "size")));
+  if (rows.length > 0) await db.insert(evidence).values(rows);
+  const verified = rows.filter((row) => row.verified).length;
+  return { verified, rejected: rows.length - verified };
 }
 
 /** A second, people-only pass over extra pages (used when the first pass found no decision maker). */

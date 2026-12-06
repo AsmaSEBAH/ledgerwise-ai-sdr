@@ -4,28 +4,39 @@
 //   npm run research -- --force         research companies again, even finished ones
 //   npm run research -- --discover      run every discovery search not run yet
 //
+// Order: (1) the size check for finished companies that do not have one yet (they are qualified
+// again from the pages already saved), (2) discovery, (3) research.
+//
 // Resumable: finished companies are skipped (unless --force), companies that failed or were left
 // halfway by a stopped run are picked up first, and every Tavily answer is cached so a rerun costs
-// no credits for what it already fetched. One failing company never stops the run.
+// no credits for what it already fetched. One failing company never stops the run. When every free
+// AI model has used up its quota for the day, the run stops cleanly and says when to resume.
 // Runs with `--conditions=react-server` (see package.json) so it can use the app's server code.
 import "./load-env";
 import { count, eq, gte, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { candidates, companies, llmCalls, qualifications } from "@/lib/db/schema";
 import { TIER_LABELS } from "@/lib/qualify/rubric";
+import { isDailyQuotaUsedUp } from "@/lib/ai/run-chain";
 import { isQualified } from "@/lib/qualify/score";
 import { runDiscovery } from "@/lib/research/discover";
 import {
-  candidateFor,
   companiesToRedo,
+  companiesWithoutSizeCheck,
   newCandidatesInTurn,
-  recordFailure,
+  recheckSize,
+  researchAgain,
   researchCandidate,
-  researchCompany,
-  sourceOf,
   type CompanyReport,
+  type RecheckReport,
 } from "@/lib/research/pipeline";
-import { isTavilyFatal, tavilyStats } from "@/lib/research/tavily";
+import { tavilyStats } from "@/lib/research/tavily";
+
+// Gemini's free daily quotas reset at midnight Pacific time, which is 09:00 in Algiers (UTC+1).
+const QUOTA_STOP_MESSAGE =
+  "Every free AI model has used up its quota for today, so the run stopped here.\n" +
+  "  Run `npm run research` again tomorrow after 09:00 (Algiers time), when the free quotas reset.\n" +
+  "  Finished companies are not redone; the company that was cut off is picked up first.";
 
 type Options = { limit: number; force: boolean; discover: boolean };
 
@@ -46,11 +57,18 @@ function parseArgs(argv: string[]): Options {
 
 const log = (line: string) => console.log(line);
 
+const SIZE_LABELS = { yes: "fits", no: "TOO BIG", unknown: "unknown" } as const;
+
 function describe(report: CompanyReport): string {
   if (report.status === "skipped") return `skipped: ${report.note}`;
   if (report.status === "failed") return `FAILED: ${report.note}`;
   const flag = report.needsReview ? " · check a gate" : "";
-  return `${TIER_LABELS[report.tier!]} ${report.score}/100${flag} · ${report.verified} verified, ${report.rejected} rejected`;
+  const size = report.size ? ` · size ${SIZE_LABELS[report.size.verdict]}` : "";
+  return `${TIER_LABELS[report.tier!]} ${report.score}/100${flag}${size} · ${report.verified} verified, ${report.rejected} rejected`;
+}
+
+function tierText(value: { tier: keyof typeof TIER_LABELS; score: number } | null): string {
+  return value ? `${TIER_LABELS[value.tier]} ${value.score}` : "-";
 }
 
 function table(rows: string[][]): string {
@@ -95,15 +113,10 @@ async function main() {
 
   console.log(`Research run: up to ${options.limit} companies${options.force ? ", --force" : ""}${options.discover ? ", --discover" : ""}\n`);
 
-  // 1. Discovery: make sure enough brands are waiting (about 3 per company wanted, because some
-  //    are skipped: no website found, already known, not a brand's own site).
-  console.log("Discovery");
-  const discovery = await runDiscovery(options.discover ? Number.POSITIVE_INFINITY : options.limit * 3, log);
-  console.log(`  ${discovery.searches} new search${discovery.searches === 1 ? "" : "es"}, ${discovery.added} new brand${discovery.added === 1 ? "" : "s"}\n`);
-
-  // 2. Research, one company at a time.
-  console.log("Research");
+  const rechecks: RecheckReport[] = [];
   const reports: CompanyReport[] = [];
+  let discovery = { searches: 0, added: 0 };
+  let quotaStop = false;
   let researched = 0;
   let modelFailuresInARow = 0;
   const done = () => researched >= options.limit;
@@ -122,17 +135,37 @@ async function main() {
   };
 
   try {
+    // 1. Size check for companies researched before it existed: the size search and the saved
+    //    pages, then a new qualification. Not counted in --limit: nothing is researched again.
+    const unchecked = await companiesWithoutSizeCheck();
+    if (unchecked.length > 0) {
+      console.log(`Size check of ${unchecked.length} compan${unchecked.length === 1 ? "y" : "ies"} researched before it existed (or checked with an older version)`);
+      for (const company of unchecked) {
+        log(`  ${company.name} (${company.domain})`);
+        try {
+          const report = await recheckSize(company, log);
+          rechecks.push(report);
+          log(`    → ${tierText(report.before)} → ${tierText(report.after)} · size ${report.size ? SIZE_LABELS[report.size.verdict] : "?"}`);
+        } catch (error) {
+          if (isDailyQuotaUsedUp(error)) throw error;
+          // Not marked as checked, so the next run tries again. The old qualification stays.
+          log(`    size check failed (tried again next run): ${error instanceof Error ? error.message.slice(0, 200) : error}`);
+        }
+      }
+      console.log("");
+    }
+
+    // 2. Discovery: make sure enough brands are waiting (about 3 per company wanted, because some
+    //    are skipped: no website found, already known, not a brand's own site).
+    console.log("Discovery");
+    discovery = await runDiscovery(options.discover ? Number.POSITIVE_INFINITY : options.limit * 3, log);
+    console.log(`  ${discovery.searches} new search${discovery.searches === 1 ? "" : "es"}, ${discovery.added} new brand${discovery.added === 1 ? "" : "s"}\n`);
+
+    // 3. Research, one company at a time.
+    console.log("Research");
     for (const company of await companiesToRedo(options.force)) {
       if (done()) break;
-      await handle(`[${researched + 1}/${options.limit}] ${company.name} (${company.domain}) — again`, async () => {
-        try {
-          return await researchCompany(company, sourceOf(await candidateFor(company.id)), log);
-        } catch (error) {
-          if (isTavilyFatal(error)) throw error;
-          const message = await recordFailure(company.id, error);
-          return { name: company.name, domain: company.domain, status: "failed", note: message, verified: 0, rejected: 0 };
-        }
-      });
+      await handle(`[${researched + 1}/${options.limit}] ${company.name} (${company.domain}) — again`, () => researchAgain(company, log));
     }
     const queue = await newCandidatesInTurn();
     for (const candidate of queue) {
@@ -143,8 +176,14 @@ async function main() {
     }
   } catch (error) {
     // Only errors that would hit every next company end up here (no Tavily credits, no AI model).
-    console.error(`\nStopped early: ${error instanceof Error ? error.message : error}`);
-    process.exitCode = 1;
+    if (isDailyQuotaUsedUp(error)) {
+      // Expected on free tiers, and nothing is lost: a clean stop, not a failure.
+      quotaStop = true;
+      console.log(`\nSTOPPED: ${QUOTA_STOP_MESSAGE}`);
+    } else {
+      console.error(`\nStopped early: ${error instanceof Error ? error.message : error}`);
+      process.exitCode = 1;
+    }
   }
 
   // 3. Summary
@@ -154,6 +193,13 @@ async function main() {
   const sum = (pick: (row: (typeof usage)[number]) => number) => usage.reduce((total, row) => total + pick(row), 0);
 
   console.log("\nSummary (this run)");
+  if (rechecks.length > 0) {
+    const dropped = rechecks.filter((r) => r.before && isQualified(r.before.tier) && !isQualified(r.after.tier));
+    console.log(
+      `  Size check of earlier companies: ${rechecks.length} re-qualified, ` +
+        `${rechecks.filter((r) => r.size?.verdict === "no").length} too big, ${dropped.length} no longer qualified`,
+    );
+  }
   console.log(`  Brands found: ${discovery.added} new (${totals.candidates} in total)`);
   console.log(
     `  Companies researched: ${finished.length} done, ${reports.filter((r) => r.status === "failed").length} failed, ` +
@@ -177,15 +223,25 @@ async function main() {
   }
   console.log(`\nAll time: ${totals.researched} companies researched, ${totals.qualified} qualified (${totals.needsReview} with a gate to check)`);
 
+  if (rechecks.length > 0) {
+    console.log("\nRe-qualified (size check)");
+    const rows = [["Company", "Domain", "Before", "After", "Size"]];
+    for (const report of rechecks) {
+      rows.push([report.name, report.domain, tierText(report.before), tierText(report.after), report.size ? SIZE_LABELS[report.size.verdict] : "-"]);
+    }
+    console.log(table(rows));
+  }
+
   if (reports.some((report) => report.status !== "skipped")) {
     console.log("\nCompanies");
-    const rows = [["Company", "Domain", "Tier", "Score", "Verified facts", "Rejected quotes"]];
+    const rows = [["Company", "Domain", "Tier", "Score", "Size", "Verified facts", "Rejected quotes"]];
     for (const report of reports.filter((r) => r.status !== "skipped")) {
       rows.push([
         report.name,
         report.domain ?? "",
         report.status === "done" ? `${TIER_LABELS[report.tier!]}${report.needsReview ? " (review)" : ""}` : "failed",
         report.status === "done" ? String(report.score) : "-",
+        report.size ? SIZE_LABELS[report.size.verdict] : "-",
         String(report.verified),
         String(report.rejected),
       ]);
@@ -196,6 +252,7 @@ async function main() {
   if (skipped.length > 0) {
     console.log(`\nSkipped brands (not counted): ${skipped.map((r) => `${r.name} (${r.note})`).join("; ")}`);
   }
+  if (quotaStop) console.log(`\nResume tomorrow after 09:00 (Algiers time): npm run research -- --limit ${options.limit}`);
 }
 
 function sum0(reports: CompanyReport[], key: "verified" | "rejected"): number {

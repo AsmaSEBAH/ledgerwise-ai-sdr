@@ -4,9 +4,9 @@
 import type { CriterionJudgment } from "@/lib/db/schema";
 import {
   CRITERIA,
+  CRITERIA_ORDER,
   GATES,
   GOOD_FIT_MIN,
-  LLM_CRITERIA,
   STRONG_FIT_MIN,
   TIER_LABELS,
   WEAK_FIT_MIN,
@@ -17,6 +17,7 @@ import {
   type LlmCriterionKey,
   type Verdict,
 } from "./rubric";
+import type { SizeDecision } from "./size";
 
 export type Tier = keyof typeof TIER_LABELS;
 
@@ -36,6 +37,8 @@ export type ScoreInput = {
   contact: { name: string; role: string; evidenceId: number } | null;
   /** The verified evidence row written by the code-run Shopify check, if the check passed. */
   shopifyEvidenceId: number | null;
+  /** Company size, decided by code from verified size facts (size.ts). */
+  size: Pick<SizeDecision, "verdict" | "reason" | "evidenceIds" | "tooBigBecause">;
 };
 
 export type QualificationResult = {
@@ -59,7 +62,7 @@ function pointsFor(criterion: CriterionKey, verdict: Verdict): number {
 
 /** Judges the model's answers one at a time: keep only verified evidence, and demand a source. */
 function checkJudgment(
-  judgment: LlmJudgment | undefined,
+  judgment: Pick<LlmJudgment, "verdict" | "reason" | "evidenceIds"> | undefined,
   verified: Set<number>,
 ): Pick<CriterionJudgment, "verdict" | "reason" | "evidenceIds"> {
   if (!judgment) return { verdict: "unknown", reason: NO_ANSWER, evidenceIds: [] };
@@ -99,12 +102,14 @@ export function tierForScore(score: number): Tier {
   return "not_a_fit";
 }
 
-function summarize(tier: Tier, score: number, criteria: CriterionJudgment[], needsReview: boolean): string {
+function summarize(tier: Tier, score: number, criteria: CriterionJudgment[], needsReview: boolean, tooBigBecause: string | null): string {
   const byKey = new Map(criteria.map((item) => [item.criterion, item]));
-  if (tier === "not_a_fit" && GATES.some((gate) => byKey.get(gate)?.verdict === "no")) {
-    const reasons = GATES.filter((gate) => byKey.get(gate)?.verdict === "no").map((gate) =>
+  const tooBig = byKey.get("size_fits")?.verdict === "no" && tooBigBecause !== null;
+  if (tier === "not_a_fit" && (tooBig || GATES.some((gate) => byKey.get(gate)?.verdict === "no"))) {
+    const reasons: string[] = GATES.filter((gate) => byKey.get(gate)?.verdict === "no").map((gate) =>
       gate === "us_based" ? "does not appear to be based in the US" : "does not appear to sell online",
     );
+    if (tooBig) reasons.push(`too big for Ledgerwise, ${tooBigBecause}`);
     return `${TIER_LABELS.not_a_fit}: ${reasons.join(" and ")}.`;
   }
   const signals = Object.entries(WHY_NOW_PHRASES)
@@ -129,8 +134,24 @@ export function computeQualification(input: ScoreInput): QualificationResult {
     if (!answered.has(judgment.criterion)) answered.set(judgment.criterion, judgment);
   }
 
-  const criteria: CriterionJudgment[] = LLM_CRITERIA.map((criterion) => {
-    let checked = checkJudgment(answered.get(criterion), verified);
+  const criteria: CriterionJudgment[] = CRITERIA_ORDER.map((criterion) => {
+    // Whether a decision maker was found is a fact about our own records, so code decides it.
+    if (criterion === "contact_found") {
+      return input.contact
+        ? {
+            criterion,
+            verdict: "yes",
+            reason: `${input.contact.name} is named as ${input.contact.role}.`,
+            evidenceIds: [input.contact.evidenceId],
+            points: CRITERIA.contact_found.points,
+          }
+        : { criterion, verdict: "unknown", reason: "No founder, COO or finance lead was found with a source.", evidenceIds: [], points: 0 };
+    }
+    // Size is decided by code from the numbers in verified size facts; it still has to cite them.
+    let checked =
+      criterion === "size_fits"
+        ? checkJudgment(input.size, verified)
+        : checkJudgment(answered.get(criterion), verified);
     // The Shopify check is done by code and beats the model: a Shopify store sells online.
     if (input.shopifyEvidenceId !== null && (criterion === "sells_online" || criterion === "sells_direct_online")) {
       checked = { verdict: "yes", reason: SHOPIFY_REASON, evidenceIds: [input.shopifyEvidenceId] };
@@ -138,28 +159,10 @@ export function computeQualification(input: ScoreInput): QualificationResult {
     return { criterion, ...checked, points: pointsFor(criterion, checked.verdict) };
   });
 
-  // Whether a decision maker was found is a fact about our own records, so code decides it.
-  criteria.push(
-    input.contact
-      ? {
-          criterion: "contact_found",
-          verdict: "yes",
-          reason: `${input.contact.name} is named as ${input.contact.role}.`,
-          evidenceIds: [input.contact.evidenceId],
-          points: CRITERIA.contact_found.points,
-        }
-      : {
-          criterion: "contact_found",
-          verdict: "unknown",
-          reason: "No founder, COO or finance lead was found with a source.",
-          evidenceIds: [],
-          points: 0,
-        },
-  );
-
   const score = Math.min(sumPoints(criteria).total, 100);
-  const verdictOf = (gate: GateKey) => criteria.find((item) => item.criterion === gate)?.verdict;
-  const failedGate = GATES.some((gate) => verdictOf(gate) === "no");
+  const verdictOf = (key: GateKey | "size_fits") => criteria.find((item) => item.criterion === key)?.verdict;
+  // A company that is clearly too big fails like a gate: it already has a finance team.
+  const failedGate = GATES.some((gate) => verdictOf(gate) === "no") || verdictOf("size_fits") === "no";
   const unknownGate = GATES.some((gate) => verdictOf(gate) === "unknown");
 
   const tier: Tier = failedGate ? "not_a_fit" : tierForScore(score);
@@ -167,7 +170,7 @@ export function computeQualification(input: ScoreInput): QualificationResult {
   // rejected and whose score is high enough to matter.
   const needsReview = unknownGate && tier !== "not_a_fit";
 
-  return { score, tier, needsReview, criteria, summary: summarize(tier, score, criteria, needsReview) };
+  return { score, tier, needsReview, criteria, summary: summarize(tier, score, criteria, needsReview, input.size.tooBigBecause) };
 }
 
 /**

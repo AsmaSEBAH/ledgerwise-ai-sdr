@@ -214,7 +214,8 @@ export default async function LeadPage(props: PageProps<"/leads/[id]">) {
             <CardTitle>Why this score</CardTitle>
             <CardDescription>
               Each point comes from a fact with its source. Anything we could not confirm earns no points
-              (except company size, which earns 10 of 25 when unknown).
+              (except company size, which earns 10 of 25 when unknown). A company that is clearly too big
+              (more than about 100 people or $20 million a year) is not a fit: it already has a finance team.
             </CardDescription>
           </CardHeader>
           <CardContent>

@@ -5,6 +5,7 @@ import {
   DAILY_LIMIT_PAUSE_MS,
   DEFAULT_RATE_LIMIT_WAIT_MS,
   isAccountProblem,
+  isDailyQuotaUsedUp,
   isTimeout,
   MIN_ATTEMPT_MS,
   Pauses,
@@ -212,6 +213,31 @@ describe("rate limits (429)", () => {
     const second = await run({}, chain, pauses);
     await expect(second.outcome).rejects.toThrow(/gemini-3.6-flash: skipped \(its daily free quota is used up\)/);
     expect(second.calls).toEqual([]);
+  });
+
+  it("marks the error 'daily quota used up' only when EVERY model is out for the day", async () => {
+    const pauses = new Pauses();
+    const chain = [GEMINI, GEMINI_OLD];
+    // One model failed on its daily quota, the other on a per-minute limit: tomorrow is not the only hope.
+    const mixed = await run({ [GEMINI.model]: [rateLimited(5, true)], [GEMINI_OLD.model]: [rateLimited(300)] }, chain, pauses);
+    const mixedError = await mixed.outcome.catch((error: unknown) => error);
+    expect(isDailyQuotaUsedUp(mixedError)).toBe(false);
+
+    // Now the second one is out for the day too; the first is still skipped from before.
+    const allOut = await run({ [GEMINI_OLD.model]: [rateLimited(5, true)] }, chain, pauses);
+    const allOutError = await allOut.outcome.catch((error: unknown) => error);
+    expect(isDailyQuotaUsedUp(allOutError)).toBe(true);
+
+    // And a later call, where both are only skipped, says the same without calling anyone.
+    const later = await run({}, chain, pauses);
+    expect(isDailyQuotaUsedUp(await later.outcome.catch((error: unknown) => error))).toBe(true);
+    expect(later.calls).toEqual([]);
+  });
+
+  it("does not call a timeout or a server error a daily quota", async () => {
+    const { outcome } = await run({ [GEMINI.model]: [httpError(500), httpError(500), httpError(500)] }, [GEMINI]);
+    expect(isDailyQuotaUsedUp(await outcome.catch((error: unknown) => error))).toBe(false);
+    expect(isDailyQuotaUsedUp(new Error("daily"))).toBe(false);
   });
 });
 

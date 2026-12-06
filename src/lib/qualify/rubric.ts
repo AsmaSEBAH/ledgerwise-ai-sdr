@@ -6,8 +6,26 @@ export type Verdict = "yes" | "no" | "unknown";
 
 export const GATES = ["us_based", "sells_online"] as const;
 
-/** Criteria the language model judges. (contact_found is decided by code, see score.ts.) */
+/**
+ * Criteria the language model judges. Two are decided by code instead: size_fits (from the
+ * numbers in verified size facts, see size.ts) and contact_found (see score.ts).
+ */
 export const LLM_CRITERIA = [
+  "us_based",
+  "sells_online",
+  "sells_direct_online",
+  "amazon_or_wholesale",
+  "hiring_finance_ops",
+  "recent_funding",
+  "new_channel",
+] as const;
+
+export type GateKey = (typeof GATES)[number];
+export type LlmCriterionKey = (typeof LLM_CRITERIA)[number];
+export type CriterionKey = LlmCriterionKey | "size_fits" | "contact_found";
+
+/** The order criteria are listed in, on a lead's page and in the saved qualification. */
+export const CRITERIA_ORDER: CriterionKey[] = [
   "us_based",
   "sells_online",
   "sells_direct_online",
@@ -16,11 +34,21 @@ export const LLM_CRITERIA = [
   "hiring_finance_ops",
   "recent_funding",
   "new_channel",
-] as const;
+  "contact_found",
+];
 
-export type GateKey = (typeof GATES)[number];
-export type LlmCriterionKey = (typeof LLM_CRITERIA)[number];
-export type CriterionKey = LlmCriterionKey | "contact_found";
+/**
+ * Company size, decided by code from verified size facts (src/lib/qualify/size.ts).
+ * Ledgerwise's customers have about 5 to 50 employees or $1M to $10M in yearly revenue.
+ * "Too big" uses wide margins (100 people, $20M) because most numbers are third-party estimates,
+ * which are rough: only a company CLEARLY outside the range is rejected.
+ */
+export const SIZE_LIMITS = {
+  fitEmployees: { min: 5, max: 50 },
+  fitRevenueUsd: { min: 1_000_000, max: 10_000_000 },
+  tooBigEmployees: 100, // more than this many people: Not a fit
+  tooBigRevenueUsd: 20_000_000, // more than this yearly revenue: Not a fit
+} as const;
 
 export type CriterionRule = {
   /** Plain-English name shown in the app. */
@@ -58,9 +86,10 @@ export const CRITERIA: Record<CriterionKey, CriterionRule> = {
   },
   size_fits: {
     label: "Right size",
+    // Not asked to the model: code compares the numbers of verified size facts with SIZE_LIMITS.
     question:
-      "Is the company about the right size: roughly 5 to 50 employees, or roughly $1 million to $10 million in yearly revenue? " +
-      'Answer "no" only if the evidence shows it is clearly smaller or larger. Answer "unknown" if the evidence says nothing about its size.',
+      "About 5 to 50 employees or $1 million to $10 million in yearly revenue. Clearly bigger (more than about 100 people, " +
+      "more than about $20 million, publicly traded, or owned by a large group) means Not a fit.",
     points: 25,
     unknownPoints: 10, // size is often not public: do not punish a lead for that, but do not reward it fully
   },

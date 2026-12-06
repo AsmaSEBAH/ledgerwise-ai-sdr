@@ -1,6 +1,12 @@
 // Every discovery search the agent runs, in one place, so they are easy to read and to tune.
 // Three groups, one per "why now" signal in Ledgerwise's ideal customer profile.
-// Each search costs 1 Tavily credit the first time and nothing after that (answers are cached).
+// Each search costs 1 Tavily credit the first time (20 results, "basic" depth) and nothing after
+// that (answers are cached).
+//
+// Second version (Phase 2c). The first 18 searches found only 10 new brands: generic searches
+// return big companies, and funding searches limited to news sites returned 1 to 3 results.
+// These lean on sources full of small US product brands with named founders: Shark Tank recaps,
+// funding round-ups, "now at Target / on Amazon" announcements and Faire wholesale launches.
 
 export type SignalType = "hiring" | "funding" | "new_channel";
 
@@ -11,11 +17,21 @@ export type DiscoveryQuery = {
   query: string;
   topic: "general" | "news";
   timeRange?: "week" | "month" | "year";
+  /** Only results published after this date (YYYY-MM-DD). */
+  startDate?: string;
   includeDomains?: string[];
+  /**
+   * A search for round-up articles (several brands, each with its own entry). The model reads
+   * the full text and lists every brand with its own entry, not only the one the article is about.
+   */
+  roundup?: boolean;
 };
 
 const JOB_BOARDS = ["jobs.lever.co", "boards.greenhouse.io", "jobs.ashbyhq.com", "apply.workable.com", "wellfound.com"];
-const FUNDING_NEWS = ["finsmes.com", "techcrunch.com", "modernretail.co", "businesswire.com", "prnewswire.com"];
+
+// "The last 3 years" for Shark Tank. A fixed date, not "today minus 3 years": the date is part of
+// the cache key, and a key that changes every day would pay for the same search again.
+const SHARK_TANK_SINCE = "2023-12-01";
 
 const hiring = (id: string, query: string): DiscoveryQuery => ({
   id: `hiring-${id}`,
@@ -25,48 +41,84 @@ const hiring = (id: string, query: string): DiscoveryQuery => ({
   includeDomains: JOB_BOARDS,
 });
 
-const funding = (id: string, query: string, newsSitesOnly: boolean): DiscoveryQuery => ({
+/** Funding news from the last year, optionally from a few sites only. */
+const funding = (id: string, query: string, sites?: string[], roundup = false): DiscoveryQuery => ({
   id: `funding-${id}`,
   signal: "funding",
   query,
-  topic: "news",
+  // "general": with "news", a search limited to a few sites returned only 1 to 3 results.
+  topic: "general",
   timeRange: "year",
-  ...(newsSitesOnly ? { includeDomains: FUNDING_NEWS } : {}),
+  ...(sites ? { includeDomains: sites } : {}),
+  ...(roundup ? { roundup } : {}),
 });
 
-const newChannel = (id: string, query: string): DiscoveryQuery => ({
+/** Shark Tank recaps: many small US product brands, each with its founders named. */
+const sharkTank = (id: string, query: string): DiscoveryQuery => ({
+  id: `funding-sharktank-${id}`,
+  signal: "funding",
+  query,
+  topic: "general",
+  startDate: SHARK_TANK_SINCE,
+  roundup: true,
+});
+
+const newChannel = (id: string, query: string, roundup = false): DiscoveryQuery => ({
   id: `channel-${id}`,
   signal: "new_channel",
   query,
-  topic: "news",
+  topic: "general",
   timeRange: "year",
+  ...(roundup ? { roundup } : {}),
 });
 
 export const HIRING_QUERIES: DiscoveryQuery[] = [
-  hiring("finance-manager", "Finance Manager at a Shopify DTC consumer brand"),
-  hiring("accounting-manager", "Accounting Manager at an ecommerce consumer products brand"),
-  hiring("bookkeeper", "Bookkeeper for a direct-to-consumer ecommerce brand"),
-  hiring("controller", "Controller at a DTC consumer brand selling on Shopify and Amazon"),
-  hiring("head-of-finance", "Head of Finance at a fast-growing ecommerce brand"),
-  hiring("operations-manager", "Operations Manager at a Shopify consumer brand"),
-  hiring("ops-finance-associate", "Finance and Operations Associate at a DTC brand"),
+  hiring("v2-staff-accountant", "Staff Accountant consumer products brand Shopify"),
+  hiring("v2-bookkeeper", "Bookkeeper direct-to-consumer brand"),
+  hiring("v2-accounting-manager-cpg", "Accounting Manager CPG brand ecommerce"),
+  hiring("v2-controller", "Controller DTC brand Shopify Amazon"),
+  hiring("v2-finance-manager", "Finance Manager consumer brand ecommerce"),
+  hiring("v2-fpa", "FP&A Manager consumer goods brand"),
+  hiring("v2-head-of-finance", "Head of Finance consumer brand startup"),
+  hiring("v2-ops-manager-shopify", "Operations Manager Shopify brand"),
+  hiring("v2-ops-associate", "Operations Associate DTC brand inventory"),
+  hiring("v2-ops-beverage", "Operations Manager beverage brand"),
+  hiring("v2-finance-ops-beauty", "Finance and Operations skincare beauty brand"),
+  hiring("v2-ops-apparel", "Operations Manager apparel brand direct-to-consumer"),
+  hiring("v2-accountant-food", "Accountant food brand startup"),
 ];
 
 export const FUNDING_QUERIES: DiscoveryQuery[] = [
-  funding("dtc-seed", "DTC brand raises seed round", true),
-  funding("ecommerce-series-a", "ecommerce consumer brand raises Series A", true),
-  funding("shopify-brand", "Shopify brand raises funding to grow", true),
-  funding("consumer-startup", "direct-to-consumer startup closes funding round", true),
-  funding("cpg-seed", "consumer packaged goods brand seed funding online sales", false),
-  funding("brand-investment", "online consumer brand secures investment to expand", false),
+  sharkTank("s17", "Shark Tank season 17 products recap every pitch"),
+  sharkTank("s16", "Shark Tank season 16 products recap every pitch"),
+  sharkTank("s15", "Shark Tank season 15 products deals recap"),
+  sharkTank("deals-2026", "Shark Tank 2026 episode recap products founders deal"),
+  sharkTank("deals-2025", "Shark Tank 2025 episode recap products founders deal"),
+  funding("finsmes-consumer-seed", "consumer brand raises seed funding", ["finsmes.com"]),
+  funding("finsmes-dtc", "direct-to-consumer brand raises funding", ["finsmes.com"]),
+  funding("finsmes-food-bev", "food beverage brand raises seed round", ["finsmes.com"]),
+  funding("modernretail-raises", "brand raises seed round", ["modernretail.co"]),
+  funding("modernretail-funding", "DTC brand funding round founder", ["modernretail.co"]),
+  funding("roundup-cpg", "CPG funding roundup brands raised this week", undefined, true),
+  funding("founder-pre-seed", "founder-led DTC brand raises pre-seed round"),
+  funding("founder-seed", "founder-led consumer brand closes seed round to grow ecommerce"),
+  funding("female-founder-seed", "female founder consumer products brand raises seed funding"),
 ];
 
 export const NEW_CHANNEL_QUERIES: DiscoveryQuery[] = [
-  newChannel("retail-launch", "DTC brand launches in retail stores nationwide"),
-  newChannel("wholesale", "direct-to-consumer brand expands into wholesale"),
-  newChannel("amazon-launch", "Shopify brand launches on Amazon"),
-  newChannel("international", "US DTC brand expands to new countries international launch"),
-  newChannel("big-box", "ecommerce brand launches at Target Walmart Whole Foods"),
+  newChannel("now-on-amazon", "small brand now available on Amazon founder announces"),
+  newChannel("launches-amazon", "founder-led brand launches on Amazon"),
+  newChannel("now-at-target", "brand now available at Target stores founder"),
+  newChannel("now-at-whole-foods", "brand now available at Whole Foods founder"),
+  newChannel("now-at-costco", "small brand now available at Costco founder"),
+  newChannel("now-at-walmart", "small brand launches in Walmart stores founder"),
+  newChannel("now-at-sprouts", "brand launches at Sprouts Farmers Market nationwide"),
+  newChannel("faire-launch", "brand launches wholesale on Faire independent retailers"),
+  newChannel("faire-wholesale", "DTC brand expands into wholesale with Faire"),
+  newChannel("wholesale-expansion", "direct-to-consumer brand expands into wholesale retail partners"),
+  newChannel("new-at-target-roundup", "new brands at Target this month", true),
+  newChannel("new-at-whole-foods-roundup", "new products brands Whole Foods this month", true),
+  newChannel("international", "US DTC brand expands to Canada and UK"),
 ];
 
 /** All searches, alternating between the three signals so that even a short run finds a mix. */

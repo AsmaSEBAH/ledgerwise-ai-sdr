@@ -76,7 +76,10 @@ export type SearchOptions = {
   query: string;
   topic?: "general" | "news";
   timeRange?: "week" | "month" | "year";
+  /** Only results published after this date (YYYY-MM-DD). */
+  startDate?: string;
   includeDomains?: string[];
+  /** At most 20 (Tavily's limit). A basic search costs 1 credit whatever the number. */
   maxResults?: number;
   /** Also return each result page's full text (no extra credits, per the Tavily docs). */
   rawText?: boolean;
@@ -110,6 +113,7 @@ export async function tavilySearch(options: SearchOptions): Promise<TavilyHit[]>
     topic: options.topic ?? "general",
     max_results: options.maxResults ?? 10,
     ...(options.timeRange ? { time_range: options.timeRange } : {}),
+    ...(options.startDate ? { start_date: options.startDate } : {}),
     ...(options.includeDomains?.length ? { include_domains: [...options.includeDomains].sort() } : {}),
     ...(options.rawText ? { include_raw_content: "text" } : {}),
     include_usage: true,

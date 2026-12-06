@@ -113,16 +113,23 @@ export function rateLimitOf(error: unknown): RateLimit | null {
 
 /** Remembers which providers or models to skip for a while, and why. Keys are provider or model names. */
 export class Pauses {
-  private entries = new Map<string, { until: number; reason: string }>();
+  private entries = new Map<string, { until: number; reason: string; dailyQuota: boolean }>();
 
-  pause(key: string, now: number, ms: number, reason: string) {
-    this.entries.set(key, { until: now + ms, reason });
+  /** `dailyQuota`: the pause is there because the model's free quota for the day is used up. */
+  pause(key: string, now: number, ms: number, reason: string, dailyQuota = false) {
+    this.entries.set(key, { until: now + ms, reason, dailyQuota });
   }
 
   /** Why this provider or model is skipped right now, or null if it is not. */
   reasonToSkip(key: string, now: number): string | null {
     const entry = this.entries.get(key);
     return entry && entry.until > now ? entry.reason : null;
+  }
+
+  /** Is this model skipped right now because its daily quota is used up? */
+  isDailyQuotaPause(key: string, now: number): boolean {
+    const entry = this.entries.get(key);
+    return Boolean(entry && entry.until > now && entry.dailyQuota);
   }
 }
 
@@ -144,10 +151,22 @@ function shortReason(error: unknown): string {
 }
 
 export class AllModelsFailedError extends Error {
-  constructor(readonly failures: string[]) {
+  /**
+   * @param dailyQuotaUsedUp true when EVERY model in the chain failed because its free quota for the
+   *   day is used up. Nothing will work again until the quotas reset, so a long run should stop.
+   */
+  constructor(
+    readonly failures: string[],
+    readonly dailyQuotaUsedUp = false,
+  ) {
     super(`The AI models could not answer. ${failures.join(" | ")}`);
     this.name = "AllModelsFailedError";
   }
+}
+
+/** True when every model has used up its free quota for the day (see AllModelsFailedError). */
+export function isDailyQuotaUsedUp(error: unknown): boolean {
+  return error instanceof AllModelsFailedError && error.dailyQuotaUsedUp;
 }
 
 export async function runWithFallback<T>(options: {
@@ -179,15 +198,18 @@ export async function runWithFallback<T>(options: {
     return left === null || left - waitMs >= MIN_ATTEMPT_MS;
   };
   let failures: string[] = [];
+  let dailyQuotaModels = 0; // models of the last round that failed (or were skipped) on their daily quota
 
   for (let round = 1; round <= 2; round++) {
     failures = [];
+    dailyQuotaModels = 0;
     let waitMs: number | null = null; // set when a model only asked us to slow down
     let outOfTime = false;
 
     for (const ref of chain) {
       const skip = pauses.reasonToSkip(ref.provider, now()) ?? pauses.reasonToSkip(ref.model, now());
       if (skip) {
+        if (pauses.isDailyQuotaPause(ref.model, now())) dailyQuotaModels += 1;
         failures.push(`${ref.model}: skipped (${skip})`);
         continue;
       }
@@ -215,8 +237,10 @@ export async function runWithFallback<T>(options: {
           // A model that hangs would hang for the next request too: skip it for a few minutes.
           if (isTimeout(error)) pauses.pause(ref.model, now(), TIMEOUT_PAUSE_MS, "it did not answer in time a moment ago");
           const limit = rateLimitOf(error);
-          if (limit?.daily) pauses.pause(ref.model, now(), DAILY_LIMIT_PAUSE_MS, "its daily free quota is used up");
-          else if (limit && limit.waitMs <= MAX_RATE_LIMIT_WAIT_MS) waitMs = Math.min(waitMs ?? limit.waitMs, limit.waitMs);
+          if (limit?.daily) {
+            pauses.pause(ref.model, now(), DAILY_LIMIT_PAUSE_MS, "its daily free quota is used up", true);
+            dailyQuotaModels += 1;
+          } else if (limit && limit.waitMs <= MAX_RATE_LIMIT_WAIT_MS) waitMs = Math.min(waitMs ?? limit.waitMs, limit.waitMs);
 
           if (classifyError(error) === "next_model" || tryNumber === backoffMs.length) {
             failures.push(`${ref.model}: ${shortReason(error)}`);
@@ -246,5 +270,5 @@ export async function runWithFallback<T>(options: {
     }
     await sleep(waitMs + 1000);
   }
-  throw new AllModelsFailedError(failures);
+  throw new AllModelsFailedError(failures, chain.length > 0 && dailyQuotaModels === chain.length);
 }

@@ -1,0 +1,106 @@
+// Company size is decided by code, not by the model. The size check (research/pipeline.ts) saves
+// verified size facts whose number code found in the quote; this file compares those numbers with
+// SIZE_LIMITS. Pure functions: no database, no model.
+import type { SizeDetail } from "@/lib/db/schema";
+import { normalizeDomain } from "@/lib/research/domain";
+import { SIZE_LIMITS, type Verdict } from "./rubric";
+
+export type SizeFact = SizeDetail & { evidenceId: number; sourceUrl: string };
+
+export type SizeDecision = {
+  verdict: Verdict;
+  /** One plain-English sentence for the lead's page. */
+  reason: string;
+  evidenceIds: number[];
+  /** For the summary of a company that is too big, e.g. "about 1,000 employees (estimate from zippia.com)". */
+  tooBigBecause: string | null;
+};
+
+function formatUsd(value: number): string {
+  if (value >= 1e9) return `$${Number((value / 1e9).toFixed(1))} billion`;
+  if (value >= 1e6) return `$${Number((value / 1e6).toFixed(1))} million`;
+  return `$${Math.round(value).toLocaleString("en-US")}`;
+}
+
+/** "about 1,000 employees", "about $300 million in yearly revenue", "a publicly traded company". */
+export function describeSize(detail: Pick<SizeDetail, "kind" | "value">): string {
+  switch (detail.kind) {
+    case "employees":
+      return `about ${Math.round(detail.value ?? 0).toLocaleString("en-US")} employees`;
+    case "revenue":
+      return `about ${formatUsd(detail.value ?? 0)} in yearly revenue`;
+    case "public_company":
+      return "a publicly traded company";
+    case "owned_by_large_group":
+      return "owned by a large group";
+  }
+}
+
+/** Where the number comes from. Numbers from other people's pages are labeled as estimates. */
+export function sizeSource(fact: Pick<SizeFact, "estimate" | "sourceUrl">): string {
+  const site = normalizeDomain(fact.sourceUrl) ?? "another website";
+  return fact.estimate ? `estimate from ${site}` : `from ${site}`;
+}
+
+function described(fact: SizeFact): string {
+  return `${describeSize(fact)} (${sizeSource(fact)})`;
+}
+
+function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+export function isTooBig(fact: Pick<SizeDetail, "kind" | "value">): boolean {
+  if (fact.kind === "public_company" || fact.kind === "owned_by_large_group") return true;
+  if (fact.value === null) return false;
+  return fact.kind === "employees" ? fact.value > SIZE_LIMITS.tooBigEmployees : fact.value > SIZE_LIMITS.tooBigRevenueUsd;
+}
+
+function fitsRange(fact: Pick<SizeDetail, "kind" | "value">): boolean {
+  if (fact.value === null) return false;
+  const range = fact.kind === "employees" ? SIZE_LIMITS.fitEmployees : fact.kind === "revenue" ? SIZE_LIMITS.fitRevenueUsd : null;
+  return range !== null && fact.value >= range.min && fact.value <= range.max;
+}
+
+/**
+ * - Any verified fact that shows the company is clearly too big wins: "no" (a failed gate: Not a fit).
+ * - Otherwise a fact inside 5-50 people or $1M-$10M: "yes".
+ * - Otherwise (no size facts, or numbers between the range and the limits): "unknown".
+ */
+export function decideSize(facts: SizeFact[]): SizeDecision {
+  const tooBig = facts.filter(isTooBig);
+  if (tooBig.length > 0) {
+    return {
+      verdict: "no",
+      reason: `Too big for Ledgerwise: ${tooBig.slice(0, 2).map(described).join("; ")}.`,
+      evidenceIds: tooBig.map((fact) => fact.evidenceId),
+      tooBigBecause: described(tooBig[0]),
+    };
+  }
+
+  const fits = facts.filter(fitsRange);
+  if (fits.length > 0) {
+    return {
+      verdict: "yes",
+      reason: `${capitalize(described(fits[0]))}: inside Ledgerwise's usual range (5 to 50 people, or $1 to $10 million a year).`,
+      evidenceIds: fits.map((fact) => fact.evidenceId),
+      tooBigBecause: null,
+    };
+  }
+
+  if (facts.length > 0) {
+    return {
+      verdict: "unknown",
+      reason: `${capitalize(described(facts[0]))}: not clearly inside or outside Ledgerwise's usual range, so it counts as not confirmed.`,
+      evidenceIds: facts.map((fact) => fact.evidenceId),
+      tooBigBecause: null,
+    };
+  }
+
+  return {
+    verdict: "unknown",
+    reason: "No employee count or revenue was found, so the size counts as not confirmed.",
+    evidenceIds: [],
+    tooBigBecause: null,
+  };
+}

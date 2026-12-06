@@ -72,6 +72,20 @@ export type CriterionJudgment = {
   points: number;
 };
 
+/**
+ * What a "size" fact says, in a form code can compare with the limits (src/lib/qualify/size.ts).
+ * Written only by the size check, after code has found the number in the verified quote.
+ *   employees / revenue: `value` is the number of people, or yearly revenue in US dollars (for a
+ *   range, the lower end); public_company / owned_by_large_group: `value` is null.
+ *   estimate: the number comes from a page the company did not write (a data site, an article).
+ */
+export const SIZE_KINDS = ["employees", "revenue", "public_company", "owned_by_large_group"] as const;
+export type SizeDetail = {
+  kind: (typeof SIZE_KINDS)[number];
+  value: number | null;
+  estimate: boolean;
+};
+
 /** The result of one automatic check on an email draft (for example "no prices"). */
 export type CheckResult = {
   check: string;
@@ -132,6 +146,8 @@ export const evidence = pgTable(
     // Why a quote was rejected (null when verified). Rejected rows are kept for the audit trail
     // and for the research summary, but no screen and no qualification step ever reads them.
     rejectionReason: text("rejection_reason"),
+    // Only on "size" facts: the number code checked in the quote (null for every other fact).
+    sizeDetail: jsonb("size_detail").$type<SizeDetail>(),
     createdAt: createdAt(),
   },
   (table) => [index("evidence_company_id_idx").on(table.companyId)],

@@ -55,6 +55,12 @@ async function savedPage(url: string) {
   return row;
 }
 
+/** A page we saved before, WITHOUT fetching anything. Null when it was never saved. */
+export async function loadSavedPage(url: string, kind: PageKind): Promise<LoadedPage | null> {
+  const existing = await savedPage(url);
+  return existing ? { url, kind, title: existing.title, text: existing.text, publishedAt: existing.publishedAt } : null;
+}
+
 async function viaDirect(url: string): Promise<SaveInput | null> {
   const fetched = await fetchDirect(url);
   if (!fetched.ok || !/html/i.test(fetched.contentType)) return null;

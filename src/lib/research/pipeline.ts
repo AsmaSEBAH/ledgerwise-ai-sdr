@@ -1,21 +1,48 @@
 import "server-only";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { isDailyQuotaUsedUp } from "@/lib/ai/run-chain";
 import { getDb } from "@/lib/db";
 import { candidates, companies, contacts, evidence, events, qualifications } from "@/lib/db/schema";
 import { qualifyCompany } from "@/lib/qualify/qualify-company";
 import { TIER_LABELS } from "@/lib/qualify/rubric";
+import type { Tier } from "@/lib/qualify/score";
 import { hideSecrets } from "@/lib/secrets";
 import { isBlockedDomain, normalizeDomain } from "./domain";
-import { companyNames, extractEvidence, extractLocation, extractPeople, hasVerifiedLocation, type CompanyRef } from "./evidence";
+import {
+  companyNames,
+  extractEvidence,
+  extractLocation,
+  extractPeople,
+  extractSize,
+  hasVerifiedLocation,
+  type CompanyRef,
+} from "./evidence";
 import { mentionsCompany } from "./excerpt";
 import { fetchDirect } from "./fetch-page";
-import { loadAboutPage, loadHomepage, loadPage, savePage, type LoadedPage, type PageKind } from "./pages";
+import { loadAboutPage, loadHomepage, loadPage, loadSavedPage, savePage, type LoadedPage, type PageKind } from "./pages";
 import { detectShopify, shopifyFact } from "./shopify";
-import { tavilySearch } from "./tavily";
+import { isTavilyFatal, tavilySearch } from "./tavily";
 import { findOfficialWebsite } from "./website";
 
 // Research of one company, start to finish:
-//   website → company row → pages → Shopify check → evidence → contacts → qualification.
+//   website → company row → pages → Shopify check → evidence → contacts → location → size → qualification.
+
+/** events.action of a finished size check: tells the run which companies still need one. */
+const SIZE_CHECKED = "research.size_checked";
+// Which version of the size checks a company was checked with; an older one counts as not done.
+// Version 1 read glued data-site text ("$38.1Mper year", "152Employees") wrongly and rejected it.
+const SIZE_CHECK_VERSION = 2;
+
+/** Saved on a company that was cut off by the daily AI quota; the next run starts with it. */
+const QUOTA_NOTE = "The free AI quota for today ran out while researching this company. The next run starts with it.";
+
+/** The company's website could not be read (directly or through Tavily). Retrying every run only wastes a slot. */
+export class WebsiteUnreadableError extends Error {
+  constructor() {
+    super("we could not read the company's website");
+    this.name = "WebsiteUnreadableError";
+  }
+}
 
 export type Candidate = typeof candidates.$inferSelect;
 type Company = typeof companies.$inferSelect;
@@ -28,6 +55,8 @@ export type CompanyReport = {
   tier?: keyof typeof TIER_LABELS;
   score?: number;
   needsReview?: boolean;
+  /** The size verdict code reached ("yes" = fits, "no" = too big) and its reason. */
+  size?: { verdict: "yes" | "no" | "unknown"; reason: string };
   verified: number;
   rejected: number;
 };
@@ -89,6 +118,45 @@ async function searchPages(company: CompanyRef, query: string): Promise<LoadedPa
   return pages;
 }
 
+/** What the company sells, from its own verified facts: helps the size pass tell it from namesakes. */
+async function whatItSells(companyId: number): Promise<string | null> {
+  const [row] = await getDb()
+    .select({ fact: evidence.fact })
+    .from(evidence)
+    .where(and(eq(evidence.companyId, companyId), eq(evidence.category, "products"), eq(evidence.verified, true)))
+    .limit(1);
+  return row?.fact ?? null;
+}
+
+/**
+ * The size check: ONE web search "<brand> employees revenue" (1 credit, then cached), read together
+ * with the pages we already have for the company. Code then checks every number and decides the
+ * size when the company is qualified (qualify/size.ts).
+ */
+async function checkSize(company: CompanyRef, knownPages: LoadedPage[], log: (line: string) => void) {
+  const query = `${company.name} employees revenue`;
+  const found = await searchPages(company, query);
+  const pages = [...knownPages];
+  for (const page of found) if (!pages.some((known) => known.url === page.url)) pages.push(page);
+  const outcome = await extractSize(company, pages, await whatItSells(company.id));
+  log(
+    `    size: searched "${query}" (${found.length} useful page${found.length === 1 ? "" : "s"}, ` +
+      `${outcome.verified} verified size fact${outcome.verified === 1 ? "" : "s"}, ${outcome.rejected} rejected)`,
+  );
+  return outcome;
+}
+
+function sizeOfResult(result: { criteria: { criterion: string; verdict: "yes" | "no" | "unknown"; reason: string }[] }) {
+  const size = result.criteria.find((item) => item.criterion === "size_fits");
+  return size ? { verdict: size.verdict, reason: size.reason } : undefined;
+}
+
+/** Who wrote the page that led us to the company decides how strictly its quotes are checked. */
+function sourcePageKind(companyDomain: string, source: NonNullable<SourceInfo>): PageKind {
+  if (normalizeDomain(source.url) === companyDomain) return "own_site";
+  return source.signal === "hiring" ? "job_post" : "article";
+}
+
 async function countEvidence(companyId: number) {
   const rows = await getDb()
     .select({ verified: evidence.verified })
@@ -106,17 +174,14 @@ export async function researchCompany(company: Company, source: SourceInfo, log:
   await db.update(companies).set({ researchStatus: "pending", researchError: null }).where(eq(companies.id, company.id));
 
   const home = await loadHomepage(company.domain);
-  if (!home) throw new Error("We could not read the company's website.");
+  if (!home) throw new WebsiteUnreadableError();
   const pages: LoadedPage[] = [home.page];
 
   const about = await loadAboutPage(home);
   if (about) pages.push(about);
 
   if (source) {
-    const sourceDomain = normalizeDomain(source.url);
-    const kind: PageKind =
-      sourceDomain === company.domain ? "own_site" : source.signal === "hiring" ? "job_post" : "article";
-    const sourcePage = await loadPage(source.url, kind, source.publishedAt);
+    const sourcePage = await loadPage(source.url, sourcePageKind(company.domain, source), source.publishedAt);
     if (sourcePage && !pages.some((page) => page.url === sourcePage.url)) pages.push(sourcePage);
   }
   log(`    read ${pages.length} page${pages.length === 1 ? "" : "s"}: ${pages.map((page) => page.kind).join(", ")}`);
@@ -151,18 +216,30 @@ export async function researchCompany(company: Company, source: SourceInfo, log:
     log(`    location not on the site: searched "${company.name} headquarters based in" (${extra.length} useful page${extra.length === 1 ? "" : "s"}, ${found.verified} verified fact${found.verified === 1 ? "" : "s"})`);
   }
 
+  // Size: a company that is clearly too big already has a finance team (Not a fit).
+  await checkSize(ref, pages, log);
+
   const result = await qualifyCompany(ref);
   await db
     .update(companies)
     .set({ researchStatus: "done", researchError: null, researchedAt: new Date() })
     .where(eq(companies.id, company.id));
-  await db.insert(events).values({
-    actor: "agent",
-    action: "research.company_done",
-    reason: result.summary,
-    companyId: company.id,
-    data: { score: result.score, tier: result.tier, needsReview: result.needsReview },
-  });
+  await db.insert(events).values([
+    {
+      actor: "agent",
+      action: "research.company_done",
+      reason: result.summary,
+      companyId: company.id,
+      data: { score: result.score, tier: result.tier, needsReview: result.needsReview },
+    },
+    {
+      actor: "agent",
+      action: SIZE_CHECKED,
+      reason: `Size check: ${sizeOfResult(result)?.reason ?? "no answer"}`,
+      companyId: company.id,
+      data: { version: SIZE_CHECK_VERSION },
+    },
+  ]);
 
   return {
     name: company.name,
@@ -171,8 +248,123 @@ export async function researchCompany(company: Company, source: SourceInfo, log:
     tier: result.tier,
     score: result.score,
     needsReview: result.needsReview,
+    size: sizeOfResult(result),
     ...(await countEvidence(company.id)),
   };
+}
+
+/**
+ * What to do when researching a company throws. One failing company never stops the run, except
+ * when every next one would fail too: no Tavily credits, or every AI model out of quota for the day.
+ * Both rethrow after the company is marked, so the next run picks it up first.
+ */
+async function handleResearchError(company: Company, candidate: Candidate | undefined, error: unknown): Promise<CompanyReport> {
+  const db = getDb();
+  if (error instanceof WebsiteUnreadableError) {
+    // Not "failed": a failed company is retried by every run, and a website that neither a direct
+    // request nor Tavily could read will not come back by itself.
+    await clearResearch(company.id);
+    await db.update(companies).set({ researchStatus: "skipped", researchError: error.message }).where(eq(companies.id, company.id));
+    if (candidate) await db.update(candidates).set({ status: "skipped", skipReason: error.message }).where(eq(candidates.id, candidate.id));
+    return { name: company.name, domain: company.domain, status: "skipped", note: error.message, verified: 0, rejected: 0 };
+  }
+
+  const message = await recordFailure(company.id, isDailyQuotaUsedUp(error) ? QUOTA_NOTE : error);
+  // "failed", not "new": the company row exists, and companiesToRedo() picks it up first next time.
+  if (candidate) await db.update(candidates).set({ status: "failed", skipReason: message }).where(eq(candidates.id, candidate.id));
+  if (isDailyQuotaUsedUp(error) || isTavilyFatal(error)) throw error;
+  return { name: company.name, domain: company.domain, status: "failed", note: message, verified: 0, rejected: 0 };
+}
+
+/** Researches again a company that failed or was left halfway (or any company, with --force). */
+export async function researchAgain(company: Company, log: (line: string) => void): Promise<CompanyReport> {
+  const candidate = await candidateFor(company.id);
+  try {
+    const report = await researchCompany(company, sourceOf(candidate), log);
+    // Its discovery record said "failed" from the earlier try: keep the two in step.
+    if (report.status === "done" && candidate) {
+      await getDb().update(candidates).set({ status: "done", skipReason: null }).where(eq(candidates.id, candidate.id));
+    }
+    return report;
+  } catch (error) {
+    return handleResearchError(company, candidate, error);
+  }
+}
+
+// ---------- Size check of companies researched before it existed ----------
+
+export type RecheckReport = {
+  name: string;
+  domain: string;
+  before: { tier: Tier; score: number } | null;
+  after: { tier: Tier; score: number };
+  size: { verdict: "yes" | "no" | "unknown"; reason: string } | undefined;
+};
+
+/** Finished companies with no size check yet (researched before it existed), or one from an older version. */
+export async function companiesWithoutSizeCheck(): Promise<Company[]> {
+  const db = getDb();
+  const checked = await db
+    .select({ companyId: events.companyId, version: sql<number>`coalesce((${events.data}->>'version')::int, 1)` })
+    .from(events)
+    .where(eq(events.action, SIZE_CHECKED));
+  const ids = new Set(checked.filter((row) => row.version >= SIZE_CHECK_VERSION).map((row) => row.companyId));
+  const done = await db.select().from(companies).where(eq(companies.researchStatus, "done")).orderBy(companies.id);
+  return done.filter((company) => !ids.has(company.id));
+}
+
+/**
+ * The pages we already saved for a company, read again WITHOUT fetching anything: its own pages that
+ * gave verified facts, and the article or job post that led us to it.
+ */
+async function savedPagesOf(company: Company): Promise<LoadedPage[]> {
+  const candidate = await candidateFor(company.id);
+  const cited = await getDb()
+    .selectDistinct({ url: evidence.sourceUrl })
+    .from(evidence)
+    .where(and(eq(evidence.companyId, company.id), eq(evidence.verified, true)));
+  const wanted: { url: string; kind: PageKind }[] = cited
+    .filter((row) => normalizeDomain(row.url) === company.domain)
+    .map((row) => ({ url: row.url, kind: "own_site" as const }));
+  const source = sourceOf(candidate);
+  if (source && !wanted.some((item) => item.url === source.url)) {
+    wanted.push({ url: source.url, kind: sourcePageKind(company.domain, source) });
+  }
+
+  const pages: LoadedPage[] = [];
+  for (const { url, kind } of wanted) {
+    const page = await loadSavedPage(url, kind);
+    if (page) pages.push(page);
+  }
+  return pages;
+}
+
+/**
+ * For a company researched before the size check existed: runs the size check on the pages we
+ * already have plus one search, then qualifies it again. Nothing else is researched again.
+ */
+export async function recheckSize(company: Company, log: (line: string) => void): Promise<RecheckReport> {
+  const db = getDb();
+  const ref: CompanyRef = { id: company.id, name: company.name, domain: company.domain };
+  const [before] = await db
+    .select({ tier: qualifications.tier, score: qualifications.score })
+    .from(qualifications)
+    .where(eq(qualifications.companyId, company.id))
+    .limit(1);
+
+  const pages = await savedPagesOf(company);
+  log(`    re-read ${pages.length} saved page${pages.length === 1 ? "" : "s"} (nothing fetched again)`);
+  await checkSize(ref, pages, log);
+  const result = await qualifyCompany(ref);
+  const size = sizeOfResult(result);
+  await db.insert(events).values({
+    actor: "agent",
+    action: SIZE_CHECKED,
+    reason: `Size check (company researched before it existed): ${size?.reason ?? "no answer"}`,
+    companyId: company.id,
+    data: { version: SIZE_CHECK_VERSION, before: before ?? null, after: { tier: result.tier, score: result.score } },
+  });
+  return { name: company.name, domain: company.domain, before: before ?? null, after: { tier: result.tier, score: result.score }, size };
 }
 
 /** Marks a company as failed with a plain-English reason. One failure never stops the run. */
@@ -223,9 +415,7 @@ export async function researchCandidate(candidate: Candidate, log: (line: string
     if (report.status === "done") await db.update(candidates).set({ status: "done" }).where(eq(candidates.id, candidate.id));
     return report;
   } catch (error) {
-    const message = await recordFailure(company.id, error);
-    await db.update(candidates).set({ status: "failed", skipReason: message }).where(eq(candidates.id, candidate.id));
-    return { name: company.name, domain, status: "failed", note: message, verified: 0, rejected: 0 };
+    return handleResearchError(company, candidate, error);
   }
 }
 

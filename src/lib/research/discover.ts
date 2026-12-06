@@ -2,10 +2,12 @@ import "server-only";
 import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { generateStructured } from "@/lib/ai/generate";
+import { isDailyQuotaUsedUp } from "@/lib/ai/run-chain";
 import { untrustedBlock } from "@/lib/ai/untrusted";
 import { getDb } from "@/lib/db";
 import { candidates, companies, events } from "@/lib/db/schema";
 import { isBlockedDomain, nameKey, normalizeDomain, websiteShownIn } from "./domain";
+import { firstChars } from "./excerpt";
 import { DISCOVERY_QUERIES, type DiscoveryQuery } from "./queries";
 import { isTavilyFatal, tavilySearch, type TavilyHit } from "./tavily";
 
@@ -18,7 +20,14 @@ const SEARCH_DONE = "discovery.search_done"; // events.action: lets a rerun skip
 // Which version of the rules above a search was read with. The first 15 searches were read with the
 // old rules (they listed brands that were only mentioned in an article, and the wrong job posts).
 // Searches done with an older version run again: the Tavily answers are cached, so it costs no credits.
-const RULES_VERSION = 2;
+// Version 3 (Phase 2c): round-up articles, 20 results per search.
+const RULES_VERSION = 3;
+
+/** Results per search. Tavily's maximum; a basic search costs 1 credit whatever the number. */
+const RESULTS_PER_SEARCH = 20;
+
+/** For a round-up, how much of each article's text the model reads (enough for a list of brands). */
+const ROUNDUP_CHARS_PER_RESULT = 5_000;
 
 const brandsSchema = z.object({
   brands: z.array(
@@ -54,8 +63,20 @@ const SIGNAL_RULES: Record<DiscoveryQuery["signal"], string> = {
     "Rule for this search (new sales channels): list only a brand that ITSELF is launching in a new channel: retail stores, wholesale, Amazon, or new countries.",
 };
 
-function instructionsFor(signal: DiscoveryQuery["signal"]): string {
-  return `${INSTRUCTIONS}\n\n${SIGNAL_RULES[signal]}`;
+// Asked for in Phase 2c: in a round-up, every brand with its own entry is a candidate. Facts about
+// it are still taken only from the text next to its name (the 800-character rule, verify-quote.ts).
+const ROUNDUP_RULE =
+  "Round-ups: this search looks for articles that list several brands, each with its own entry (for example a Shark Tank episode recap, a weekly funding round-up, or new brands at a retailer). " +
+  "From such an article, list EVERY brand that has its own entry and passes the rules above (for Shark Tank, whether or not it got a deal), and use the article's result number for each. " +
+  "A brand only mentioned inside another brand's entry (a customer, a retailer, a partner, an investor's other company) still does not count.";
+
+function instructionsFor(query: DiscoveryQuery): string {
+  return [INSTRUCTIONS, SIGNAL_RULES[query.signal], query.roundup ? ROUNDUP_RULE : null].filter(Boolean).join("\n\n");
+}
+
+/** What the model reads of one result: the snippet, or for a round-up the start of the full article. */
+function resultText(hit: TavilyHit, roundup: boolean): string {
+  return roundup && hit.rawContent ? firstChars(hit.rawContent, ROUNDUP_CHARS_PER_RESULT) : hit.content;
 }
 
 function parseDate(text: string | null): Date | null {
@@ -64,11 +85,11 @@ function parseDate(text: string | null): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-function promptFor(hits: TavilyHit[]): string {
+function promptFor(hits: TavilyHit[], roundup: boolean): string {
   const blocks = hits.map((hit, index) =>
     untrustedBlock(
       { id: `R${index + 1}`, url: hit.url, ...(hit.publishedDate ? { published: hit.publishedDate } : {}) },
-      `${hit.title}\n${hit.content}`,
+      `${hit.title}\n${resultText(hit, roundup)}`,
     ),
   );
   return `Search results:\n\n${blocks.join("\n\n")}`;
@@ -89,12 +110,16 @@ async function knownBrands(): Promise<{ keys: Set<string>; domains: Set<string> 
 
 /** Runs one search and saves the new brands it finds. Returns how many were added. */
 async function discoverFromQuery(query: DiscoveryQuery): Promise<number> {
+  const roundup = query.roundup === true;
   const hits = await tavilySearch({
     query: query.query,
     topic: query.topic,
     timeRange: query.timeRange,
+    startDate: query.startDate,
     includeDomains: query.includeDomains,
-    maxResults: 10,
+    maxResults: RESULTS_PER_SEARCH,
+    // A round-up's snippet shows two or three brands at most; the full text lists them all (no extra credit).
+    rawText: roundup,
   });
 
   let added = 0;
@@ -102,8 +127,8 @@ async function discoverFromQuery(query: DiscoveryQuery): Promise<number> {
     const answer = await generateStructured({
       purpose: "discover_brands",
       schema: brandsSchema,
-      instructions: instructionsFor(query.signal),
-      prompt: promptFor(hits),
+      instructions: instructionsFor(query),
+      prompt: promptFor(hits, roundup),
     });
 
     const known = await knownBrands();
@@ -116,7 +141,7 @@ async function discoverFromQuery(query: DiscoveryQuery): Promise<number> {
       let domain = brand.website ? normalizeDomain(brand.website) : null;
       if (domain && isBlockedDomain(domain)) domain = null; // a marketplace or job board is not their site
       // The model may only copy a website shown in the result (a run produced a misspelled one).
-      if (domain && !websiteShownIn(domain, `${hit.url} ${hit.title} ${hit.content}`)) domain = null;
+      if (domain && !websiteShownIn(domain, `${hit.url} ${hit.title} ${resultText(hit, roundup)}`)) domain = null;
       if (domain && known.domains.has(domain)) continue;
 
       const inserted = await getDb()
@@ -193,7 +218,9 @@ export async function runDiscovery(wanted: number, log: (line: string) => void):
     } catch (error) {
       // One failing search must not stop discovery. It is not marked done, so it runs next time.
       log(`  search "${query.query}" failed: ${error instanceof Error ? error.message.slice(0, 160) : error}`);
-      if (isTavilyFatal(error)) throw error; // bad key or no credits left: every next search would fail too
+      // Bad key or no credits left, or every AI model out of quota for the day: every next search
+      // would fail too (and the next Tavily searches would be paid for nothing).
+      if (isTavilyFatal(error) || isDailyQuotaUsedUp(error)) throw error;
     }
   }
   return { searches, added };
