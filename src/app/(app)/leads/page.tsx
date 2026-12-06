@@ -116,9 +116,9 @@ export default async function LeadsPage(props: PageProps<"/leads">) {
               <TableRow>
                 <TableHead className="pl-4">Company</TableHead>
                 <TableHead>Fit</TableHead>
-                <TableHead>Why now</TableHead>
-                <TableHead>Contact</TableHead>
-                <TableHead className="pr-4">Check</TableHead>
+                <TableHead className="hidden md:table-cell">Why now</TableHead>
+                <TableHead className="hidden md:table-cell">Contact</TableHead>
+                <TableHead className="hidden pr-4 md:table-cell">Check</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -133,6 +133,15 @@ export default async function LeadsPage(props: PageProps<"/leads">) {
                     </Link>
                     <div className="text-xs text-muted-foreground">{lead.domain}</div>
                     {lead.tier === "not_a_fit" ? <div className="mt-1 max-w-sm whitespace-normal text-xs text-muted-foreground">{lead.summary}</div> : null}
+                    {/* On a phone the table is too narrow for five columns, so the contact, the reasons to write now and
+                        the checks sit under the company name instead (the same words, in the same order). */}
+                    <div className="mt-2 space-y-1.5 whitespace-normal md:hidden">
+                      <div className="text-xs text-muted-foreground">
+                        {lead.contact ? `${lead.contact.name}, ${lead.contact.role}` : "No contact found yet"}
+                      </div>
+                      {lead.whyNow.length > 0 ? <WhyNowChips chips={lead.whyNow} /> : null}
+                      <CheckBadges checks={lead.tier === "not_a_fit" ? [] : lead.checks} />
+                    </div>
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-2">
@@ -140,10 +149,10 @@ export default async function LeadsPage(props: PageProps<"/leads">) {
                       <span className="text-sm tabular-nums text-muted-foreground">{lead.score}/100</span>
                     </div>
                   </TableCell>
-                  <TableCell>
+                  <TableCell className="hidden md:table-cell">
                     <WhyNowChips chips={lead.whyNow} />
                   </TableCell>
-                  <TableCell>
+                  <TableCell className="hidden md:table-cell">
                     {lead.contact ? (
                       <div>
                         <div className="text-sm">{lead.contact.name}</div>
@@ -153,7 +162,7 @@ export default async function LeadsPage(props: PageProps<"/leads">) {
                       <span className="text-sm text-muted-foreground">Not found yet</span>
                     )}
                   </TableCell>
-                  <TableCell className="pr-4">
+                  <TableCell className="hidden pr-4 md:table-cell">
                     {/* A lead that is already Not a fit needs no check. */}
                     <CheckBadges checks={lead.tier === "not_a_fit" ? [] : lead.checks} />
                   </TableCell>

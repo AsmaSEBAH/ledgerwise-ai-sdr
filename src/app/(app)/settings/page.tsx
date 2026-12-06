@@ -68,7 +68,7 @@ function UsageCard({ usage }: { usage: Usage | null }) {
 
             {usage.byModel.length > 0 ? (
               <div className="overflow-x-auto rounded-lg border">
-                <table className="w-full min-w-[32rem] text-sm">
+                <table className="w-full text-sm">
                   <caption className="sr-only">AI usage this month, by service</caption>
                   <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
                     <tr>
@@ -78,10 +78,10 @@ function UsageCard({ usage }: { usage: Usage | null }) {
                       <th scope="col" className="px-3 py-2 text-right font-medium">
                         Calls
                       </th>
-                      <th scope="col" className="px-3 py-2 text-right font-medium">
+                      <th scope="col" className="hidden px-3 py-2 text-right font-medium sm:table-cell">
                         No answer
                       </th>
-                      <th scope="col" className="px-3 py-2 text-right font-medium">
+                      <th scope="col" className="hidden px-3 py-2 text-right font-medium sm:table-cell">
                         Text (read + written)
                       </th>
                       <th scope="col" className="px-3 py-2 text-right font-medium">
@@ -96,8 +96,8 @@ function UsageCard({ usage }: { usage: Usage | null }) {
                           {row.model}
                         </th>
                         <td className="px-3 py-2 text-right tabular-nums">{row.calls}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{row.failed}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">
+                        <td className="hidden px-3 py-2 text-right tabular-nums sm:table-cell">{row.failed}</td>
+                        <td className="hidden px-3 py-2 text-right tabular-nums sm:table-cell">
                           {formatTokens(row.inputTokens)} + {formatTokens(row.outputTokens)}
                         </td>
                         <td className="px-3 py-2 text-right tabular-nums">{formatUsd(row.costUsd)}</td>
@@ -212,7 +212,7 @@ export default async function SettingsPage() {
                   {group.facts.map((fact) => (
                     <li key={fact.text} className="flex flex-wrap items-start gap-x-2 gap-y-1">
                       <span className="mt-2 size-1.5 shrink-0 rounded-full bg-primary/60" aria-hidden />
-                      <span className="min-w-0 flex-1">{fact.text}</span>
+                      <span className="min-w-[12rem] flex-1">{fact.text}</span>
                       {fact.toBeConfirmed ? (
                         <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-900">
                           To be confirmed by Ledgerwise
