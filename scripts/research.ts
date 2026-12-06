@@ -22,6 +22,8 @@ import { candidates, companies, llmCalls, qualifications } from "@/lib/db/schema
 import { TIER_LABELS } from "@/lib/qualify/rubric";
 import { isDailyQuotaUsedUp } from "@/lib/ai/run-chain";
 import { withdrawFromAllNotAFit } from "@/lib/email/withdraw";
+import { companiesWithNamedContact } from "@/lib/leads/contacts";
+import { readyForOutreach } from "@/lib/leads/definitions";
 import { isQualified } from "@/lib/qualify/score";
 import { runDiscovery } from "@/lib/research/discover";
 import {
@@ -104,14 +106,15 @@ async function allTimeCounts() {
   const db = getDb();
   const [candidateCount] = await db.select({ n: count() }).from(candidates);
   const [companyCount] = await db.select({ n: count() }).from(companies).where(eq(companies.researchStatus, "done"));
-  const tiers = await db.select({ tier: qualifications.tier, needsReview: qualifications.needsReview }).from(qualifications);
+  const tiers = await db.select({ companyId: qualifications.companyId, tier: qualifications.tier, needsReview: qualifications.needsReview }).from(qualifications);
+  const withContact = await companiesWithNamedContact();
   return {
     candidates: candidateCount.n,
     researched: companyCount.n,
     // Fits the profile = Strong, Good or Weak fit (a failed gate is always Not a fit).
     fits: tiers.filter((row) => row.tier !== "not_a_fit").length,
-    // Ready for outreach = Strong or Good fit: only these get a first email.
-    ready: tiers.filter((row) => isQualified(row.tier)).length,
+    // Ready for outreach = Strong or Good fit AND a named contact: only these get a first email.
+    ready: tiers.filter((row) => readyForOutreach(row.tier, withContact.has(row.companyId))).length,
     needsReview: tiers.filter((row) => row.tier !== "not_a_fit" && row.needsReview).length,
   };
 }
@@ -258,7 +261,7 @@ async function main() {
   );
   console.log(
     `  Fit the profile (Strong, Good or Weak, no failed gate): ${finished.filter((r) => r.tier !== "not_a_fit").length}` +
-      ` · ready for outreach (Strong or Good): ${finished.filter((r) => isQualified(r.tier!)).length}` +
+      ` · Strong or Good fit: ${finished.filter((r) => isQualified(r.tier!)).length} (ready for outreach only with a named contact: see "All time")` +
       ` · with a gate to check: ${finished.filter((r) => r.tier !== "not_a_fit" && r.needsReview).length}`,
   );
   console.log(`  Quotes: ${sum0(finished, "verified")} verified, ${sum0(finished, "rejected")} rejected (never shown)`);

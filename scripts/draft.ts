@@ -1,4 +1,5 @@
-// Writes a first email for every qualified lead that has none, one at a time.
+// Writes a first email for every lead that is ready for outreach (Strong or Good fit with a named
+// contact) and has none, one at a time.
 //
 //   npm run draft              all of them
 //   npm run draft -- --limit 5 only the first 5 (best score first)
@@ -24,7 +25,7 @@ async function main() {
   const limit = parseLimit(process.argv.slice(2));
   const startedAt = new Date((await getDb().execute<{ now: string }>(sql`select now() as now`)).rows[0].now);
   const waiting = (await companiesNeedingDraft()).slice(0, limit);
-  console.log(`Qualified leads without an email: ${waiting.length}\n`);
+  console.log(`Leads ready for outreach without an email: ${waiting.length}\n`);
 
   const counts = { pending_review: 0, needs_human: 0, skipped: 0, failed: 0 };
   for (const [index, company] of waiting.entries()) {
