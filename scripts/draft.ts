@@ -3,6 +3,9 @@
 //
 //   npm run draft              all of them
 //   npm run draft -- --limit 5 only the first 5 (best score first)
+//   npm run draft -- --rewrite-waiting
+//                              after the writing rules change: cancel every first email still waiting
+//                              for a person (logged) and write it again. Approved or sent emails are never touched.
 //
 // Safe to run again: a lead that already has an email is skipped. Nothing is sent: drafts wait on
 // the "Emails to review" page for a person.
@@ -11,7 +14,7 @@ import "./load-env";
 import { sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { llmCalls } from "@/lib/db/schema";
-import { companiesNeedingDraft, draftFirstEmail } from "@/lib/write/draft";
+import { cancelWaitingDraft, companiesNeedingDraft, companiesWithWaitingDraft, draftFirstEmail } from "@/lib/write/draft";
 
 function parseLimit(argv: string[]): number {
   const at = argv.indexOf("--limit");
@@ -24,14 +27,16 @@ function parseLimit(argv: string[]): number {
 async function main() {
   const limit = parseLimit(process.argv.slice(2));
   const startedAt = new Date((await getDb().execute<{ now: string }>(sql`select now() as now`)).rows[0].now);
-  const waiting = (await companiesNeedingDraft()).slice(0, limit);
-  console.log(`Leads ready for outreach without an email: ${waiting.length}\n`);
+  const rewrite = process.argv.includes("--rewrite-waiting");
+  const waiting = (rewrite ? await companiesWithWaitingDraft() : await companiesNeedingDraft()).slice(0, limit);
+  console.log(rewrite ? `Waiting drafts to write again: ${waiting.length}\n` : `Leads ready for outreach without an email: ${waiting.length}\n`);
 
   const counts = { pending_review: 0, needs_human: 0, skipped: 0, failed: 0 };
   for (const [index, company] of waiting.entries()) {
     process.stdout.write(`[${index + 1}/${waiting.length}] ${company.name} … `);
     try {
-      const outcome = await draftFirstEmail(company.id);
+      if (rewrite) await cancelWaitingDraft(company.id, "Replaced by a new draft written under the updated writing rules.");
+      const outcome = await draftFirstEmail(company.id, { force: rewrite });
       counts[outcome.status] += 1;
       console.log(
         outcome.status === "pending_review"

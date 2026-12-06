@@ -2,22 +2,30 @@ import { describe, expect, it } from "vitest";
 import { produceDraft, type ModelDraft } from "./produce";
 import { STOP_LINE } from "./validators";
 
+const KB =
+  "Ledgerwise is a US bookkeeping firm. Ledgerwise does monthly bookkeeping for e-commerce brands. " +
+  "Every month, Ledgerwise categorizes transactions, reconciles the accounts and sends monthly financial statements. " +
+  "The next step is a 30-minute intro call with the Ledgerwise team to understand the brand's setup.";
+
 const context = {
   company: { name: "Hearth Candles", domain: "hearthcandles.com" },
   verifiedEvidenceIds: [10, 12],
   specificEvidenceIds: [10],
   evidenceText: new Map([
-    [10, "Hearth Candles is hiring a Finance Manager."],
+    [10, "Hearth Candles sells soy candles and wax melts at Whole Foods stores."],
     [12, "Hearth Candles is based in Columbus, Ohio."],
   ]),
+  knowledgeBase: KB,
 };
 
 const clean: ModelDraft = {
-  subject: "Hearth Candles and month-end",
-  body: "Hearth Candles is hiring a Finance Manager. Would a 30-minute call make sense?",
+  subject: "Hearth Candles at Whole Foods",
+  opening: "Hearth Candles sells soy candles and wax melts at Whole Foods stores.",
+  general: "Brands that sell in stores often find their month-end gets harder to close.",
+  offer: "Ledgerwise does monthly bookkeeping for e-commerce brands. Would a 30-minute intro call make sense?",
   evidenceIds: [10],
 };
-const withPrice: ModelDraft = { ...clean, body: "Hearth Candles gets bookkeeping for $99 a month." };
+const withPrice: ModelDraft = { ...clean, offer: "Ledgerwise does bookkeeping for $99 a month. Would a 30-minute intro call make sense?" };
 
 /** A fake model: returns the given drafts one by one and remembers what it was told. */
 function fakeWriter(...drafts: ModelDraft[]) {
@@ -35,20 +43,28 @@ function fakeWriter(...drafts: ModelDraft[]) {
   };
 }
 
+const failed = (result: Awaited<ReturnType<typeof produceDraft>>, name: string) => result.checks.find((check) => check.check === name)?.passed === false;
+
 describe("produceDraft", () => {
-  it("asks the model once when the first draft passes, and adds the greeting and the stop line", async () => {
+  it("asks the model once when the first draft passes, and builds greeting, two paragraphs, signature and stop line", async () => {
     const writer = fakeWriter(clean);
-    const result = await produceDraft({ write: writer.write, firstName: "Jane", context });
+    const result = await produceDraft({ write: writer.write, greeting: "Jane", context });
+    expect(result.checks.filter((check) => !check.passed)).toEqual([]);
     expect(result.ok).toBe(true);
     expect(result.attempts).toBe(1);
     expect(writer.calls).toBe(1);
-    expect(result.body.startsWith("Hi Jane,")).toBe(true);
+    expect(result.body.startsWith(`Hi Jane,\n\n${clean.opening} ${clean.general}\n\n${clean.offer}`)).toBe(true);
     expect(result.body.endsWith(STOP_LINE)).toBe(true);
+  });
+
+  it("greets a doctor by title and last name", async () => {
+    const result = await produceDraft({ write: fakeWriter(clean).write, greeting: "Dr. Li", context });
+    expect(result.body.startsWith("Hi Dr. Li,")).toBe(true);
   });
 
   it("regenerates ONCE with the reason when the first draft has a price, and keeps the good second draft", async () => {
     const writer = fakeWriter(withPrice, clean);
-    const result = await produceDraft({ write: writer.write, firstName: null, context });
+    const result = await produceDraft({ write: writer.write, greeting: null, context });
     expect(result.ok).toBe(true);
     expect(result.attempts).toBe(2);
     expect(writer.problemsSeen[0]).toBeNull();
@@ -58,45 +74,126 @@ describe("produceDraft", () => {
 
   it("gives up after the second failure: not ok, with the failing checks, so a person decides", async () => {
     const writer = fakeWriter(withPrice, withPrice);
-    const result = await produceDraft({ write: writer.write, firstName: "Jane", context });
+    const result = await produceDraft({ write: writer.write, greeting: "Jane", context });
     expect(writer.calls).toBe(2); // never a third try
     expect(result.ok).toBe(false);
     expect(result.attempts).toBe(2);
-    expect(result.checks.find((check) => check.check === "no_price")?.passed).toBe(false);
+    expect(failed(result, "no_price")).toBe(true);
   });
 
-  it("regenerates ONCE when the draft cites only a fact that is not specific, and tells the model why", async () => {
-    const onlyLocation: ModelDraft = { ...clean, body: "Hearth Candles is based in Columbus, Ohio. Would a 30-minute call make sense?", evidenceIds: [12] };
-    const writer = fakeWriter(onlyLocation, clean);
-    const result = await produceDraft({ write: writer.write, firstName: null, context });
-    expect(result.ok).toBe(true);
-    expect(result.attempts).toBe(2);
-    expect(writer.problemsSeen[1]).toContain("specific fact");
-  });
-
-  it("sends it to a person when the second draft is still not built on a specific fact", async () => {
-    const onlyLocation: ModelDraft = { ...clean, body: "Hearth Candles is based in Columbus, Ohio. Would a 30-minute call make sense?", evidenceIds: [12] };
+  it("sends it to a person when the draft is built only on a fact that is not specific", async () => {
+    const onlyLocation: ModelDraft = { ...clean, subject: "Columbus, Ohio", opening: "Hearth Candles is based in Columbus, Ohio.", evidenceIds: [12] };
     const writer = fakeWriter(onlyLocation, onlyLocation);
-    const result = await produceDraft({ write: writer.write, firstName: null, context });
+    const result = await produceDraft({ write: writer.write, greeting: null, context });
     expect(writer.calls).toBe(2);
     expect(result.ok).toBe(false);
-    expect(result.checks.find((check) => check.check === "specific_fact")?.passed).toBe(false);
+    expect(writer.problemsSeen[1]).toContain("specific fact");
+    expect(failed(result, "specific_fact")).toBe(true);
   });
 
   it("treats evidence from another company as a failure too", async () => {
     const writer = fakeWriter({ ...clean, evidenceIds: [99] }, { ...clean, evidenceIds: [99] });
-    const result = await produceDraft({ write: writer.write, firstName: null, context });
+    const result = await produceDraft({ write: writer.write, greeting: null, context });
     expect(result.ok).toBe(false);
-    expect(result.checks.find((check) => check.check === "evidence")?.passed).toBe(false);
+    expect(failed(result, "evidence")).toBe(true);
+  });
+});
+
+describe("produceDraft: no unsupported implications", () => {
+  // Found in a real draft: "As Liquid Youth sells on Shopify, managing multi-channel expansion can get complex."
+  it("refuses an opening that says more than the cited fact, and names the unsupported words", async () => {
+    const liquid = {
+      ...context,
+      company: { name: "Liquid Youth", domain: "myliquidyouth.com" },
+      evidenceText: new Map([[10, "Liquid Youth sells hydrating skincare serums. Powered by Shopify."]]),
+      verifiedEvidenceIds: [10],
+    };
+    const implied: ModelDraft = {
+      ...clean,
+      subject: "Liquid Youth skincare serums",
+      opening: "As Liquid Youth sells skincare serums, managing multi-channel expansion can get complex.",
+    };
+    const result = await produceDraft({ write: fakeWriter(implied, implied).write, greeting: null, context: liquid });
+    expect(result.ok).toBe(false);
+    const detail = result.checks.find((check) => check.check === "opening_grounded")?.detail ?? "";
+    for (const word of ["multi", "channel", "expansion", "managing", "complex"]) expect(detail).toContain(`"${word}"`);
+  });
+
+  it("refuses a general sentence that talks about the prospect instead of brands in general", async () => {
+    for (const general of [
+      "Brands that add a wholesale channel often find month-end harder.",
+      "As you grow, your books get harder.",
+      "Hearth Candles will find the month-end harder.",
+      "Month-end gets harder with every new channel.",
+    ]) {
+      const result = await produceDraft({ write: fakeWriter({ ...clean, general }).write, greeting: null, context });
+      expect(failed(result, "general_is_general"), general).toBe(true);
+    }
+  });
+
+  it("refuses an offer that slips in a claim the knowledge base does not make", async () => {
+    const offer = "Since Hearth Candles is scaling fast, Ledgerwise does monthly bookkeeping. Would a 30-minute intro call make sense?";
+    const result = await produceDraft({ write: fakeWriter({ ...clean, offer }).write, greeting: null, context });
+    expect(failed(result, "offer_grounded")).toBe(true);
+    expect(result.checks.find((check) => check.check === "offer_grounded")?.detail).toContain('"scaling"');
+  });
+
+  it("refuses a generic subject line", async () => {
+    const result = await produceDraft({ write: fakeWriter({ ...clean, subject: "Bookkeeping for Hearth Candles" }).write, greeting: null, context });
+    expect(failed(result, "subject_specific")).toBe(true);
+  });
+
+  it("refuses an email of 90 words or more", async () => {
+    const long = `${clean.opening} ${"Brands often find the books take time.".repeat(1)}`;
+    const general = `Brands ${"that sell in many stores ".repeat(16)}find month-end harder.`;
+    const result = await produceDraft({ write: fakeWriter({ ...clean, opening: long, general }).write, greeting: null, context });
+    expect(failed(result, "length")).toBe(true);
+  });
+});
+
+describe("produceDraft: a dated reason to write now", () => {
+  const funded = {
+    ...context,
+    specificEvidenceIds: [10, 11],
+    verifiedEvidenceIds: [10, 11, 12],
+    evidenceText: new Map([
+      [10, "Hearth Candles sells soy candles and wax melts at Whole Foods stores."],
+      [11, "Hearth Candles raised a seed round led by Acme Ventures. Source date: March 2026. Source: techcrunch.com."],
+      [12, "Hearth Candles is based in Columbus, Ohio."],
+    ]),
+    datedWhyNow: new Map([[11, "March 2026"]]),
+  };
+  const opensWithFunding: ModelDraft = {
+    ...clean,
+    subject: "Hearth Candles seed round",
+    opening: "In March 2026, TechCrunch reported that Hearth Candles raised a seed round led by Acme Ventures.",
+    general: "Brands that raise a seed round often find month-end needs more care.",
+    evidenceIds: [11],
+  };
+
+  it("accepts an email that opens with the dated reason to write now", async () => {
+    const result = await produceDraft({ write: fakeWriter(opensWithFunding).write, greeting: null, context: funded });
+    expect(result.checks.filter((check) => !check.passed)).toEqual([]);
+  });
+
+  it("refuses an email that ignores the dated reason to write now", async () => {
+    const result = await produceDraft({ write: fakeWriter(clean, clean).write, greeting: null, context: funded });
+    expect(failed(result, "opens_with_why_now")).toBe(true);
+  });
+
+  it("refuses the reason to write now without its date", async () => {
+    const undated = { ...opensWithFunding, opening: "TechCrunch reported that Hearth Candles raised a seed round led by Acme Ventures." };
+    const result = await produceDraft({ write: fakeWriter(undated, undated).write, greeting: null, context: funded });
+    expect(failed(result, "opens_with_why_now")).toBe(true);
   });
 });
 
 describe("produceDraft: dates", () => {
-  const relative: ModelDraft = { ...clean, body: "Hearth Candles recently hired a Finance Manager. Would a 30-minute call make sense?" };
+  const relative: ModelDraft = { ...clean, opening: "Hearth Candles recently started selling soy candles at Whole Foods stores." };
 
   it("regenerates ONCE when the draft says 'recently', and tells the model to write the date or leave it out", async () => {
     const writer = fakeWriter(relative, clean);
-    const result = await produceDraft({ write: writer.write, firstName: null, context });
+    const result = await produceDraft({ write: writer.write, greeting: null, context });
     expect(result.ok).toBe(true);
     expect(result.attempts).toBe(2);
     expect(writer.problemsSeen[1]).toContain("recently");
@@ -104,34 +201,11 @@ describe("produceDraft: dates", () => {
     expect(result.body).not.toContain("recently");
   });
 
-  it("sends it to a person when the second draft still uses a word that depends on today's date", async () => {
-    const writer = fakeWriter(relative, relative);
-    const result = await produceDraft({ write: writer.write, firstName: null, context });
-    expect(writer.calls).toBe(2);
+  it("refuses a date the source does not show", async () => {
+    const dated = { ...context, evidenceText: new Map([[10, "Hearth Candles sells soy candles and wax melts at Whole Foods stores. Source date: November 2026."]]) };
+    const wrong: ModelDraft = { ...clean, opening: "In March 2026, Hearth Candles sells soy candles and wax melts at Whole Foods stores." };
+    const result = await produceDraft({ write: fakeWriter(wrong, wrong).write, greeting: null, context: dated });
     expect(result.ok).toBe(false);
-    expect(result.checks.find((check) => check.check === "no_relative_time")?.passed).toBe(false);
-  });
-
-  it("accepts a dated statement when the source date is part of the evidence text", async () => {
-    const dated = {
-      ...context,
-      evidenceText: new Map([
-        [10, "Hearth Candles is hiring a Finance Manager. Source date: November 2026."],
-        [12, "Hearth Candles is based in Columbus, Ohio."],
-      ]),
-    };
-    const writer = fakeWriter({ ...clean, body: "In November 2026, a job post for a Finance Manager appeared on the Hearth Candles site. Would a 30-minute call make sense?" });
-    const result = await produceDraft({ write: writer.write, firstName: null, context: dated });
-    expect(result.ok).toBe(true);
-    expect(result.attempts).toBe(1);
-  });
-
-  it("refuses a date the source does not show, even though the year is in the evidence", async () => {
-    const dated = { ...context, evidenceText: new Map([[10, "Hearth Candles is hiring a Finance Manager. Source date: November 2026."], [12, "Based in Ohio."]]) };
-    const wrong: ModelDraft = { ...clean, body: "In March 2026, a job post for a Finance Manager appeared on the Hearth Candles site. Would a 30-minute call make sense?" };
-    const writer = fakeWriter(wrong, wrong);
-    const result = await produceDraft({ write: writer.write, firstName: null, context: dated });
-    expect(result.ok).toBe(false);
-    expect(result.checks.find((check) => check.check === "dates_match_sources")?.passed).toBe(false);
+    expect(failed(result, "dates_match_sources")).toBe(true);
   });
 });

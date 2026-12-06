@@ -6,6 +6,7 @@
 // that something happened recently.
 import type { CriterionJudgment } from "@/lib/db/schema";
 import { WHY_NOW_PHRASES } from "@/lib/qualify/rubric";
+import { isPlatformOnly } from "./grounding";
 
 /**
  * Facts that are specific to the company and stay true whether or not anything happened lately:
@@ -29,8 +30,19 @@ export function whyNowEvidenceIds(verified: { id: number }[], criteria: Criteria
   return [...new Set(ids)];
 }
 
-/** The facts an email may cite as its specific fact: a confirmed why-now fact, or a "what / where they sell" fact. */
-export function specificEvidenceIds(verified: { id: number; category: string }[], criteria: Criteria): number[] {
+/**
+ * The facts an email may cite as its specific fact: a confirmed why-now fact, or a "what / where they
+ * sell" fact. A fact that only names the store platform or says the company sells online ("Liquid
+ * Youth is powered by Shopify") never counts: it is true of every lead (see grounding.ts).
+ */
+export function specificEvidenceIds(
+  verified: { id: number; category: string; fact: string }[],
+  criteria: Criteria,
+  company: { name: string; domain: string },
+): number[] {
   const whyNow = new Set(whyNowEvidenceIds(verified, criteria));
-  return verified.filter((item) => whyNow.has(item.id) || SPECIFIC_CATEGORIES.includes(item.category)).map((item) => item.id);
+  return verified
+    .filter((item) => whyNow.has(item.id) || SPECIFIC_CATEGORIES.includes(item.category))
+    .filter((item) => !isPlatformOnly(item.fact, company))
+    .map((item) => item.id);
 }

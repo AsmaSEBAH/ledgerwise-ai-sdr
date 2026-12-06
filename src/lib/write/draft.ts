@@ -1,5 +1,5 @@
 import "server-only";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { generateStructured } from "@/lib/ai/generate";
 import { getDb } from "@/lib/db";
@@ -12,15 +12,19 @@ import { companiesWithNamedContact } from "@/lib/leads/contacts";
 import { readyForOutreach } from "@/lib/leads/definitions";
 import { isQualified } from "@/lib/qualify/score";
 import { rolePriority } from "@/lib/research/people";
-import { firstNameOf } from "./compose";
-import { evidenceTextOf } from "./dates";
+import { greetingName } from "./compose";
+import { evidenceTextOf, monthYear } from "./dates";
 import { buildDraftPrompt, DRAFT_INSTRUCTIONS, selectEvidence, type EvidenceForPrompt } from "./prompt";
 import { produceDraft } from "./produce";
 import { specificEvidenceIds, whyNowEvidenceIds } from "./specific";
+import { emailUse, isRecentlyDated } from "./usable";
 
+// The model writes three parts; code builds the email and checks each part (see prompt.ts and grounding.ts).
 const draftSchema = z.object({
   subject: z.string(),
-  body: z.string(),
+  opening: z.string().describe("One or two sentences about the company, only from the cited facts."),
+  general: z.string().describe("ONE general sentence about brands, not about this company."),
+  offer: z.string().describe("What Ledgerwise does (knowledge base only), ending with the 30-minute call question."),
   evidenceIds: z.array(z.number().int()),
 });
 
@@ -53,6 +57,38 @@ export async function companiesNeedingDraft(): Promise<{ id: number; name: strin
   const done = new Set(drafted.map((row) => row.companyId));
   const withContact = await companiesWithNamedContact();
   return rows.filter((row) => readyForOutreach(row.tier, withContact.has(row.id)) && !done.has(row.id));
+}
+
+/**
+ * Leads whose first email still waits for a person (pending review or needs a person): after the
+ * writing rules change, `npm run draft -- --rewrite-waiting` writes these again.
+ */
+export async function companiesWithWaitingDraft(): Promise<{ id: number; name: string }[]> {
+  const rows = await getDb()
+    .selectDistinct({ id: companies.id, name: companies.name })
+    .from(emails)
+    .innerJoin(contacts, eq(contacts.id, emails.contactId))
+    .innerJoin(companies, eq(companies.id, contacts.companyId))
+    .where(and(eq(emails.kind, "first_email"), inArray(emails.status, ["pending_review", "needs_human"])));
+  return rows.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Cancels a lead's waiting first email (never an approved or sent one) and logs why, so a new
+ * draft can take its place. The old draft stays in the database for the record.
+ */
+export async function cancelWaitingDraft(companyId: number, reason: string): Promise<number[]> {
+  const db = getDb();
+  const waiting = await db
+    .select({ id: emails.id, contactId: emails.contactId })
+    .from(emails)
+    .innerJoin(contacts, eq(contacts.id, emails.contactId))
+    .where(and(eq(contacts.companyId, companyId), eq(emails.kind, "first_email"), inArray(emails.status, ["pending_review", "needs_human"])));
+  for (const draft of waiting) {
+    await db.update(emails).set({ status: "cancelled" }).where(eq(emails.id, draft.id));
+    await logEvent({ actor: "system", action: "email.cancelled", reason, companyId, contactId: draft.contactId, emailId: draft.id });
+  }
+  return waiting.map((draft) => draft.id);
 }
 
 /** The best contact backed by a verified quote, or null. */
@@ -114,26 +150,39 @@ export async function draftFirstEmail(companyId: number, options: { force?: bool
     .where(and(eq(evidence.companyId, companyId), eq(evidence.verified, true)));
   if (evidenceRows.length === 0) return { status: "skipped", reason: "There are no verified facts to write from." };
 
-  // A confirmed reason to write now (hiring, funding, new channel) is used when there is one. Either
-  // way the email must rest on a specific fact: what the company sells, or where it sells.
-  const whyNowIds = whyNowEvidenceIds(evidenceRows, qualification.criteria);
-  const specificIds = specificEvidenceIds(evidenceRows, qualification.criteria);
+  // Only facts an email may use: the company's own main pages, or a source dated within 24 months
+  // (usable.ts). A fact from an undated article stays on the lead's page, flagged, but never in an email.
+  const now = new Date();
+  const usable = evidenceRows.filter((row) => emailUse(row, company.domain, now).usable);
+
+  // A confirmed reason to write now (hiring, funding, new channel) with a usable date is what the email
+  // opens with. Either way the email must rest on a specific fact: what the company sells, or where.
+  const whyNowIds = whyNowEvidenceIds(usable, qualification.criteria);
+  const datedWhyNow = new Map(
+    usable.filter((row) => whyNowIds.includes(row.id) && isRecentlyDated(row.publishedAt, now)).map((row) => [row.id, monthYear(row.publishedAt!)]),
+  );
+  const specificIds = specificEvidenceIds(usable, qualification.criteria, company);
   if (specificIds.length === 0) {
-    return { status: "skipped", reason: "There is no specific fact about what the company sells or where it sells, so there is nothing concrete to write from." };
+    return {
+      status: "skipped",
+      reason: "There is no specific fact an email may use (what the company sells or where it sells, from its own pages or a source dated within 24 months), so there is nothing concrete to write from.",
+    };
   }
 
   const kb = loadKb();
-  const selected: EvidenceForPrompt[] = selectEvidence(evidenceRows, whyNowIds);
-  const today = new Date().toISOString().slice(0, 10);
+  const selected: EvidenceForPrompt[] = selectEvidence(usable, whyNowIds);
+  const today = now.toISOString().slice(0, 10);
 
   const produced = await produceDraft({
-    firstName: firstNameOf(contact.name),
+    greeting: greetingName(contact.name),
     context: {
       company: { name: company.name, domain: company.domain },
-      // The model sees `selected`, but any verified fact of this company is a valid citation.
-      verifiedEvidenceIds: evidenceRows.map((row) => row.id),
+      // The model sees `selected`, but any fact an email may use is a valid citation.
+      verifiedEvidenceIds: usable.map((row) => row.id),
       specificEvidenceIds: specificIds,
-      evidenceText: new Map(evidenceRows.map((row) => [row.id, evidenceTextOf(row)])),
+      evidenceText: new Map(usable.map((row) => [row.id, evidenceTextOf(row)])),
+      knowledgeBase: kb.raw,
+      datedWhyNow,
     },
     write: (problems) =>
       generateStructured({
@@ -145,7 +194,7 @@ export async function draftFirstEmail(companyId: number, options: { force?: bool
           domain: company.domain,
           contact: { name: contact.name, role: contact.title },
           evidence: selected,
-          whyNowIds,
+          whyNowIds: [...datedWhyNow.keys()],
           knowledgeBase: kb.raw,
           today,
           problemsToFix: problems,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   findPriceMention,
+  emailWordCount,
   MAX_EMAIL_WORDS,
   noPriceCheck,
   numbersIn,
@@ -160,12 +161,15 @@ describe("validateFirstEmail", () => {
     });
   });
 
-  it("refuses an email of 150 words or more, and accepts one just under", () => {
+  it("refuses an email of 90 words or more (greeting included, signature and stop line not), and accepts 89", () => {
+    expect(MAX_EMAIL_WORDS).toBe(90);
     const filler = (n: number) => Array.from({ length: n }, () => "word").join(" ");
-    const longBody = `Hearth Candles ${filler(MAX_EMAIL_WORDS)}\n\n${SIGNATURE}\n\n${STOP_LINE}`;
-    expect(byName(validateFirstEmail({ ...good(), body: longBody }, context), "length")?.passed).toBe(false);
-    const ok = `Hearth Candles ${filler(100)}\n\n${SIGNATURE}\n\n${STOP_LINE}`;
-    expect(byName(validateFirstEmail({ ...good(), body: ok }, context), "length")?.passed).toBe(true);
+    // "Hi Jane," (2) + "Hearth Candles" (2) + filler.
+    const at90 = `Hi Jane,\n\nHearth Candles ${filler(86)}\n\n${SIGNATURE}\n\n${STOP_LINE}`;
+    expect(emailWordCount(at90)).toBe(90);
+    expect(byName(validateFirstEmail({ ...good(), body: at90 }, context), "length")?.passed).toBe(false);
+    const at89 = `Hi Jane,\n\nHearth Candles ${filler(85)}\n\n${SIGNATURE}\n\n${STOP_LINE}`;
+    expect(byName(validateFirstEmail({ ...good(), body: at89 }, context), "length")?.passed).toBe(true);
   });
 
   it("refuses an email that never names the company (the brand in its address counts)", () => {

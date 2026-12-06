@@ -1,13 +1,15 @@
 import "server-only";
 import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/lib/db";
-import { companies, contacts, emails, evidence, qualifications, type CheckResult } from "@/lib/db/schema";
+import { companies, contacts, emails, evidence, qualifications, sourcePages, type CheckResult } from "@/lib/db/schema";
 import { SENDER_EMAIL } from "@/lib/email/addresses";
 import { dbSendStore } from "@/lib/email/db-store";
 import { SandboxSender } from "@/lib/email/sandbox-sender";
 import { sendEmail, SendRefusedError } from "@/lib/email/send";
 import { logEvent } from "@/lib/events";
+import { evidenceTextOf } from "./dates";
 import { specificEvidenceIds } from "./specific";
+import { emailUse } from "./usable";
 import { failedChecks, problemsText, validateFirstEmail } from "./validators";
 
 // What a person does with a draft: save an edit, approve & send, or reject. Every step re-runs the
@@ -39,17 +41,21 @@ async function checksFor(
 ): Promise<CheckResult[]> {
   const db = getDb();
   const verified = await db
-    .select({ id: evidence.id, category: evidence.category, fact: evidence.fact, quote: evidence.quote })
+    .select({ id: evidence.id, category: evidence.category, fact: evidence.fact, quote: evidence.quote, sourceUrl: evidence.sourceUrl, publishedAt: sourcePages.publishedAt })
     .from(evidence)
+    .leftJoin(sourcePages, eq(sourcePages.url, evidence.sourceUrl))
     .where(and(eq(evidence.companyId, row.company.id), eq(evidence.verified, true)));
+  // The same rule as for the model: an email may only rest on facts an email may use (usable.ts).
+  const now = new Date();
+  const usable = verified.filter((item) => emailUse(item, row.company.domain, now).usable);
   const [qualification] = await db.select({ criteria: qualifications.criteria }).from(qualifications).where(eq(qualifications.companyId, row.company.id)).limit(1);
   return validateFirstEmail(
     { subject, body, evidenceIds: row.email.evidenceIds },
     {
       company: row.company,
-      verifiedEvidenceIds: verified.map((item) => item.id),
-      specificEvidenceIds: specificEvidenceIds(verified, qualification?.criteria ?? []),
-      evidenceText: new Map(verified.map((item) => [item.id, `${item.fact} ${item.quote}`])),
+      verifiedEvidenceIds: usable.map((item) => item.id),
+      specificEvidenceIds: specificEvidenceIds(usable, qualification?.criteria ?? [], row.company),
+      evidenceText: new Map(usable.map((item) => [item.id, evidenceTextOf(item)])),
       checkNumbers: false, // a person is responsible for the words they edit
     },
   );

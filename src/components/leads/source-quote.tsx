@@ -1,4 +1,4 @@
-import { CalendarDays, ExternalLink, ShieldCheck, TriangleAlert } from "lucide-react";
+import { CalendarDays, ExternalLink, MailX, ShieldCheck, TriangleAlert } from "lucide-react";
 import type { EvidenceItem } from "@/lib/leads/queries";
 import { siteName, sourceDateLabel, timeWordsNote } from "@/lib/leads/present";
 import { cn } from "@/lib/utils";
@@ -44,6 +44,12 @@ export function SourceQuote({ item }: { item: EvidenceItem }) {
         <p className="mt-1 flex items-start gap-1.5 text-xs text-amber-900">
           <TriangleAlert className="mt-0.5 size-3 shrink-0" aria-hidden />
           {warning}
+        </p>
+      ) : null}
+      {item.notForEmails ? (
+        <p className="mt-1 flex items-start gap-1.5 text-xs text-amber-900">
+          <MailX className="mt-0.5 size-3 shrink-0" aria-hidden />
+          Not used in emails: {item.notForEmails}.
         </p>
       ) : null}
     </figure>

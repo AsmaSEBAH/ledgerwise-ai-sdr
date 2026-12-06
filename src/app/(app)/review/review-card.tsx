@@ -19,12 +19,17 @@ const CHECK_LABELS: Record<string, string> = {
   no_price: "No prices or money amounts",
   evidence: "Only verified facts",
   specific_fact: "Uses a specific fact about the company",
-  length: "Short enough",
+  length: "Under 90 words",
   mentions_company: "Names the company",
   signature_and_stop_line: "Signed, with the stop line",
   no_invented_numbers: "No invented numbers",
   no_relative_time: "No “recently” or “this year” (dates are written out)",
   dates_match_sources: "Dates match the sources",
+  opening_grounded: "Says only what the facts say about the company",
+  general_is_general: "The general sentence is about brands in general",
+  offer_grounded: "Says only approved things about Ledgerwise",
+  opens_with_why_now: "Opens with the dated reason to write now",
+  subject_specific: "Subject is about the fact",
 };
 
 /** The three buttons. They are disabled while the form is being sent, so nothing is sent twice. */

@@ -2,7 +2,9 @@
 // sent. Pure functions: no database, no model. This is where the Ledgerwise rules are enforced in
 // code, whatever the prompt said.
 import type { CheckResult } from "@/lib/db/schema";
+import type { EmailParts } from "./compose";
 import { datesMatchSourcesCheck, relativeTimeCheck } from "./dates";
+import { generalSentenceProblem, offerProblems, openingProblems, subjectProblem } from "./grounding";
 
 // ---------- Rule: never quote a price ----------
 
@@ -58,8 +60,11 @@ export const SENDER_NAME = "Sam Carter";
 export const SIGNATURE = "Sam Carter, Ledgerwise";
 export const STOP_LINE = "If this isn't relevant, just reply 'stop' and I won't email again.";
 
-/** The email is refused above this many words. The model is asked for much less (see the prompt). */
-export const MAX_EMAIL_WORDS = 150;
+/**
+ * Ledgerwise's rule: a first email is under 90 words. Counted as a person reads it, greeting included,
+ * without the fixed signature and stop line (they are the same in every email).
+ */
+export const MAX_EMAIL_WORDS = 90;
 
 /** "30" is allowed because the knowledge base offers a 30-minute intro call. */
 const NUMBERS_ALLOWED_WITHOUT_EVIDENCE = new Set(["30"]);
@@ -89,7 +94,24 @@ export type DraftContext = {
   checkNumbers: boolean;
   /** The text the model wrote (without the greeting, signature and stop line), for the numbers check. */
   modelText?: string;
+  /**
+   * Only for a draft written by the model: its three parts, checked one by one (grounding.ts). A text
+   * a person edited has no parts; the person is responsible for their own sentences.
+   */
+  parts?: EmailParts;
+  /** The approved knowledge base: the only words the offer may use (with words for asking for a call). */
+  knowledgeBase?: string;
+  /**
+   * The confirmed reasons to write now that have a source date an email may use, by fact ID, with
+   * their date ("March 2026"). When there is one, the email must open with it, dated.
+   */
+  datedWhyNow?: Map<number, string>;
 };
+
+/** The words of the email as a person reads them, without the fixed signature and stop line. */
+export function emailWordCount(body: string): number {
+  return wordCount(body.replace(STOP_LINE, " ").replace(SIGNATURE, " "));
+}
 
 /** The brand's name as it appears in its address: "hearthcandles" for hearthcandles.com. */
 function brandFromDomain(domain: string): string {
@@ -132,15 +154,16 @@ export function validateFirstEmail(draft: DraftToCheck, context: DraftContext): 
         : {
             check: "specific_fact",
             passed: false,
-            detail: "The email must use a specific fact about what the company sells or where it sells (or a confirmed reason to write now), not only its location, size or team.",
+            detail:
+              "The email must use a specific fact about what the company sells or where it sells (or a confirmed reason to write now). Its location, size, team, store platform (\"runs on Shopify\") or \"sells online\" are not specific.",
           },
     );
   }
 
-  const words = wordCount(draft.body);
+  const words = emailWordCount(draft.body);
   results.push(
     words >= MAX_EMAIL_WORDS
-      ? { check: "length", passed: false, detail: `The email has ${words} words; it must be under ${MAX_EMAIL_WORDS}.` }
+      ? { check: "length", passed: false, detail: `The email has ${words} words (without the signature and stop line); it must be under ${MAX_EMAIL_WORDS}.` }
       : { check: "length", passed: true },
   );
 
@@ -176,6 +199,61 @@ export function validateFirstEmail(draft: DraftToCheck, context: DraftContext): 
       ),
     );
   }
+  if (context.parts) results.push(...partChecks(draft, context, context.parts, cited));
+  return results;
+}
+
+/** The checks on the three parts the model wrote: what it says about the company, and how. */
+function partChecks(draft: DraftToCheck, context: DraftContext, parts: EmailParts, cited: number[]): CheckResult[] {
+  const citedTexts = cited.map((id) => context.evidenceText.get(id) ?? "");
+  const results: CheckResult[] = [];
+
+  const unbacked = openingProblems(parts.opening, citedTexts, context.company);
+  results.push(
+    unbacked.length === 0
+      ? { check: "opening_grounded", passed: true }
+      : {
+          check: "opening_grounded",
+          passed: false,
+          detail: `The sentence about ${context.company.name} uses words no cited fact supports (${unbacked.map((word) => `"${word}"`).join(", ")}). Say only what the cited facts say.`,
+        },
+  );
+
+  const general = generalSentenceProblem(parts.general, context.company, citedTexts);
+  results.push(general ? { check: "general_is_general", passed: false, detail: general } : { check: "general_is_general", passed: true });
+
+  const offerWords = offerProblems(parts.offer, context.knowledgeBase ?? "", citedTexts, context.company);
+  const asksForCall = /30-minute/i.test(parts.offer) && parts.offer.trim().endsWith("?");
+  results.push(
+    offerWords.length > 0
+      ? {
+          check: "offer_grounded",
+          passed: false,
+          detail: `The offer uses words that are not in the knowledge base (${offerWords.map((word) => `"${word}"`).join(", ")}). Say only what the knowledge base says about Ledgerwise, and nothing about the company.`,
+        }
+      : !asksForCall
+        ? { check: "offer_grounded", passed: false, detail: "The offer must end by asking whether a 30-minute intro call makes sense." }
+        : { check: "offer_grounded", passed: true },
+  );
+
+  // A dated reason to write now is the most personal opening there is: when one exists, use it.
+  const dated = context.datedWhyNow ?? new Map<number, string>();
+  if (dated.size > 0) {
+    const used = cited.filter((id) => dated.has(id));
+    const datedInOpening = used.some((id) => parts.opening.includes(dated.get(id)!));
+    results.push(
+      datedInOpening
+        ? { check: "opens_with_why_now", passed: true }
+        : {
+            check: "opens_with_why_now",
+            passed: false,
+            detail: `Open with the dated reason to write now and its date: ${[...dated.values()].map((date) => `"${date}"`).join(" or ")} ("In ${[...dated.values()][0]}, ${context.company.name} ...").`,
+          },
+    );
+  }
+
+  const subject = subjectProblem(draft.subject, citedTexts, context.company);
+  results.push(subject ? { check: "subject_specific", passed: false, detail: subject } : { check: "subject_specific", passed: true });
   return results;
 }
 

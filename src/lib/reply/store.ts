@@ -4,7 +4,7 @@ import { getDb } from "@/lib/db";
 import { bookings, companies, contacts, emails, messages, suppressions, threads, type CheckResult } from "@/lib/db/schema";
 import { SENDER_EMAIL, sandboxAddress } from "@/lib/email/addresses";
 import { suppressionsFor } from "@/lib/email/suppression";
-import { firstNameOf } from "@/lib/write/compose";
+import { greetingName } from "@/lib/write/compose";
 
 // Reads and writes for the reply agent. Each function does one small thing; handle.ts decides the order.
 
@@ -33,7 +33,7 @@ export async function loadThread(threadId: number): Promise<LoadedThread | null>
     contact: { id: row.contact.id, name: row.contact.name },
     company: row.company,
     prospectEmail: sandboxAddress(row.contact, row.company.domain),
-    firstName: isTeamContact ? null : firstNameOf(row.contact.name),
+    firstName: isTeamContact ? null : greetingName(row.contact.name),
   };
 }
 

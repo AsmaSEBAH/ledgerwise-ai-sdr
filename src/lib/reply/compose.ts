@@ -1,10 +1,10 @@
 // The fixed parts of every reply, written by code and not by the model. The wording of the AI
 // disclosure and of the answer to a price question is a Ledgerwise rule, so it must not vary.
 import { formatCallTime } from "@/lib/format";
-import { firstNameOf } from "@/lib/write/compose";
+import { greetingName } from "@/lib/write/compose";
 import { SIGNATURE } from "@/lib/write/validators";
 
-export { firstNameOf };
+export { greetingName };
 
 /** Required wording when a prospect asks whether they are talking to a bot (knowledge base S2). */
 export const AI_DISCLOSURE =

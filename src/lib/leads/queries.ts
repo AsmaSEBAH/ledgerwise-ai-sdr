@@ -8,6 +8,7 @@ import type { Tier } from "@/lib/qualify/score";
 import { hasNamedContact } from "./contacts";
 import type { LeadTab } from "./definitions";
 import { checkWarnings, whyNowChips } from "./present";
+import { emailUse } from "@/lib/write/usable";
 
 // Data for the Leads pages. Two rules hold for every function here:
 //   1. it checks the session first (second layer of protection after the proxy);
@@ -133,6 +134,8 @@ export type EvidenceItem = {
   publishedAt: Date | null;
   /** When we read the page: the fallback date to show when the page has none. */
   fetchedAt: Date | null;
+  /** Why a first email may not use this fact (an undated article, a source over 24 months old), or absent. */
+  notForEmails?: string;
 };
 
 export type LeadDetail = {
@@ -189,6 +192,7 @@ export async function getLead(id: number): Promise<LeadDetail | null> {
     .where(and(eq(evidence.companyId, id), eq(evidence.verified, true)))
     .orderBy(evidence.id);
 
+  const now = new Date();
   const people = await db
     .select({ id: contacts.id, name: contacts.name, role: contacts.title, evidenceId: contacts.evidenceId })
     .from(contacts)
@@ -197,7 +201,13 @@ export async function getLead(id: number): Promise<LeadDetail | null> {
 
   return {
     ...company,
-    evidence: new Map(items.map((item) => [item.id, item])),
+    // Facts an email may not use are still shown, flagged with the reason (see write/usable.ts).
+    evidence: new Map(
+      items.map((item) => {
+        const use = emailUse(item, company.domain, now);
+        return [item.id, use.usable ? item : { ...item, notForEmails: use.reason }];
+      }),
+    ),
     contacts: people
       .map((person) => ({ id: person.id, name: person.name, role: person.role ?? "", evidenceId: person.evidenceId! }))
       .sort((a, b) => rolePriority(a.role) - rolePriority(b.role)),

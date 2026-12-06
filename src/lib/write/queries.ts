@@ -6,6 +6,7 @@ import { companies, contacts, emails, evidence, qualifications, sourcePages, typ
 import { checkWarnings } from "@/lib/leads/present";
 import type { EvidenceItem } from "@/lib/leads/queries";
 import type { Tier } from "@/lib/qualify/score";
+import { emailUse } from "./usable";
 
 export type ReviewItem = {
   id: number;
@@ -92,6 +93,7 @@ export async function listReviewItems(): Promise<ReviewItem[]> {
           .leftJoin(sourcePages, eq(sourcePages.url, evidence.sourceUrl))
           .where(and(inArray(evidence.id, wanted), eq(evidence.verified, true)));
   const byId = new Map<number, EvidenceItem>(facts.map((item) => [item.id, item]));
+  const now = new Date();
 
   return rows.map((row) => ({
     id: row.id,
@@ -105,7 +107,13 @@ export async function listReviewItems(): Promise<ReviewItem[]> {
     score: row.score,
     warnings: checkWarnings(row.criteria, row.tier),
     checks: row.checks,
-    facts: row.evidenceIds.flatMap((id) => byId.get(id) ?? []),
+    // A draft written before the 24-month / own-page rule may cite a fact emails may no longer use: flag it.
+    facts: row.evidenceIds.flatMap((id) => {
+      const item = byId.get(id);
+      if (!item) return [];
+      const use = emailUse(item, row.domain, now);
+      return [use.usable ? item : { ...item, notForEmails: use.reason }];
+    }),
   }));
 }
 

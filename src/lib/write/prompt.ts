@@ -11,7 +11,7 @@ export type EvidenceForPrompt = {
   publishedAt: Date | null;
 };
 
-// What the company sells and where it sells come first: they are specific and always true.
+// What the company sells and where it sells come first: they are specific and stay true.
 const CATEGORY_PRIORITY = ["products", "sales_channels", "platform", "location", "size", "contact"];
 // Facts that look like news. They are shown to the model only when the qualification CONFIRMED them
 // as a reason to write now (they are then marked why_now). An unconfirmed one (a hiring post for
@@ -39,39 +39,45 @@ export function selectEvidence(rows: EvidenceForPrompt[], whyNowIds: number[]): 
 
 export const DRAFT_INSTRUCTIONS = `You write the first email from Sam Carter at Ledgerwise to one prospect. A person on the sales team reads and approves it before it is sent.
 
-What you may say:
-- About Ledgerwise: ONLY what the knowledge base below says. Never invent anything about Ledgerwise.
-- About the prospect's company: ONLY what the evidence list says. List the id of every fact you use in evidenceIds (use 1 to 3 facts, at least 1).
-- The next step is a 30-minute intro call (knowledge base fact K7). Ask whether a call makes sense.
+You write the email in three parts. Code adds the greeting, the signature and the opt-out line, and checks every part.
 
-How to write it (the "body" field):
-- 50 to 90 words, plain text, one or two short paragraphs. Friendly and specific, no hype.
-- Name the company. Build the email on ONE specific fact from the evidence, in your own words. The prompt says whether there is a confirmed reason to write now (facts marked why_now="yes") and what to do when there is none.
-- Do NOT write a greeting, a signature, or an opt-out line: they are added automatically.
-- Never write a price, a money amount, "per month", "cost", "affordable", a discount or a comparison with another provider. Do not mention revenue figures or team sizes.
-- Do not use any number that is not in the facts you cite (the "30-minute" call is fine).
-- Do not promise results or savings. Do not mention clients, references or other companies.
-- If a fact is a hiring post, say that you saw a job post for that role and where (the site), with its Source date; do not say they are hiring now, and say nothing about the person hired.
+1. "opening": one or two sentences about the company. This is the ONLY part that may say anything about the company.
+   - Every word must be backed by the facts you cite: say only what they say, and reuse their words. Never add what the company is doing, planning, growing into or needing ("as you expand", "growing fast", "managing multi-channel sales") unless a cited fact says exactly that.
+   - If the prompt says there is a dated reason to write now (facts marked why_now="yes"), open with it and its date: "In March 2026, <company> ..." (month and year from its Source date). You may say where it was reported: "In March 2026, TechCrunch reported that ...".
+   - Otherwise build the opening on ONE specific fact about what the company sells or where it sells. The store platform ("runs on Shopify") or "sells online" is not specific: every lead has that.
+2. "general": ONE sentence on why the situation in the opening matters for bookkeeping, as a general statement about brands, not about this company. It must talk about brands or businesses, must not name the company, and must not say "you" or "your".
+   - It must be about the SAME situation as the opening. Never mention a retailer, wholesale, a channel, funding, hiring, expansion or growth unless the fact you cite is about it: right after a sentence about the company, "Brands that add a retailer..." reads as "you added a retailer".
+   - Examples: opening about a retailer -> "Brands that add a retailer often find month-end gets harder to close."; about funding -> "Brands that raise a round often find month-end needs more care."; about what they sell -> "Brands with a wide product range often find month-end takes longer to close."
+3. "offer": what Ledgerwise does, using ONLY the knowledge base's words, then ask whether a 30-minute intro call makes sense (fact K7). It must end with that question. Say nothing about the company here.
+
+evidenceIds: the id of every fact the opening uses (1 to 3, at least 1).
+subject: 3 to 8 words about the fact in the opening ("Your water bottle charms", "Hearth Candles seed round"). Never "Bookkeeping for <company>". No clickbait, no price.
+
+Length: the three parts together under 70 words. Plain text, friendly, no hype.
+
+Never write a price, a money amount, "per month", "cost", "affordable", a discount or a comparison with another provider. Do not mention revenue figures or team sizes. Do not use any number that is not in the facts you cite (the "30-minute" call is fine). Do not promise results or savings. Do not mention clients, references or other companies.
+If a fact is a hiring post, say that a job post for that role appeared on that site, with its Source date; do not say they are hiring now, and say nothing about the person hired.
 
 Dates. A fact that was true when its page was written can be false today, so:
 - NEVER use a word that depends on today's date: "this year", "next month", "last year", "recently", "now", "currently", "soon", "upcoming", "latest", "today", "ago", "by the end of the year" and the like. This also holds when the quote uses such a word: do not copy it.
 - To say when something happened or was planned, use the date on the fact's "Source date" line, as month and year: "In March 2025, <the source> reported that ...", "As of March 2025, ...". Write the month and year exactly as given. Never invent or change a date.
 - If a quote says "this year" or "next month", you may restate it only as a dated statement, using the year of the Source date ("In March 2025, they planned to ... by the end of 2025"). If the Source date is unknown or the year is not clear, leave that claim out.
-- If a fact's Source date is "unknown", do not say when it happened and never call it current or new. Say only what the page says, without a time ("Your site lists ..."), or use another fact.
+- If a fact's Source date is "unknown", do not say when it happened and never call it current or new. Say only what the page says, without a time ("Your site lists ..."), or use another fact.`;
 
-subject: 3 to 8 words, specific to the company, no clickbait, no price.`;
+/** Said to the model when there is no confirmed reason to write now with a usable source date. */
+export const NO_WHY_NOW = `Reason to write now: NONE with a date. So do NOT suggest that anything happened recently: no "recently", "just", "congratulations", "I noticed you started", and nothing about news, hiring, funding or growth. Build the opening on ONE specific fact about what the company sells or where it sells (a fact whose category is products or sales_channels, and not just the store platform), in its own words.`;
 
-/** Said to the model when the qualification confirmed no reason to write now (hiring, funding, new channel). */
-export const NO_WHY_NOW = `Reason to write now: NONE. No recent event is confirmed for this company, so do NOT suggest that anything happened recently: no "recently", "just", "congratulations", "I noticed you started", and nothing about news, hiring, funding or growth. Build the email on ONE specific fact about what the company sells or where it sells (a fact whose category is products or sales_channels), in your own words. Then connect it to what Ledgerwise does, using only the knowledge base.`;
-
-export const HAS_WHY_NOW = `Reason to write now: the facts marked why_now="yes" are confirmed. Use one of them as your reason for writing, and give its date as month and year (see the rules on dates).`;
+export const HAS_WHY_NOW = `Reason to write now: the facts marked why_now="yes" are confirmed and dated. OPEN with one of them and its date ("In March 2026, ..."), then the general sentence, then the offer.`;
 
 export function buildDraftPrompt(args: {
   companyName: string;
   domain: string;
   contact: { name: string; role: string | null } | null;
   evidence: EvidenceForPrompt[];
-  /** The facts behind a confirmed why-now signal (see specific.ts). Empty when there is none. */
+  /**
+   * The confirmed why-now facts with a usable source date (see draft.ts): the email must open with
+   * one of them. Empty when there is none.
+   */
   whyNowIds: number[];
   knowledgeBase: string;
   today: string; // YYYY-MM-DD

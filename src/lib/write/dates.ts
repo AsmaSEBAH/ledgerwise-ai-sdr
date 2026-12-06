@@ -28,9 +28,20 @@ export function sourceDateText(publishedAt: Date | null): string {
  * The text a draft's numbers and dates are checked against: the fact, its exact words and its
  * source date. The date is included so "In March 2025, ..." is allowed when the source is dated March 2025.
  */
-export function evidenceTextOf(row: { fact: string; quote: string; publishedAt: Date | null }): string {
+export function evidenceTextOf(row: { fact: string; quote: string; publishedAt: Date | null; sourceUrl?: string }): string {
   const date = sourceDateText(row.publishedAt);
-  return date === "unknown" ? `${row.fact} ${row.quote}` : `${row.fact} ${row.quote} Source date: ${date}.`;
+  // The site's name may be said ("TechCrunch reported ..."), so it is part of what a sentence may use.
+  const site = row.sourceUrl ? ` Source: ${sourceSite(row.sourceUrl)}.` : "";
+  return date === "unknown" ? `${row.fact} ${row.quote}${site}` : `${row.fact} ${row.quote} Source date: ${date}.${site}`;
+}
+
+/** "https://www.techcrunch.com/2026/x" → "techcrunch.com". */
+function sourceSite(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
 }
 
 // ---------- Words that depend on today's date ----------
