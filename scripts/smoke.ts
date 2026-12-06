@@ -12,6 +12,17 @@ import { signSessionToken, SESSION_COOKIE } from "@/lib/auth/token";
 import { getDb } from "@/lib/db";
 import { companies, threads, users } from "@/lib/db/schema";
 
+// Words a page must show. They guard the parts of the UI that matter most: a sales person must never
+// mistake the prospect simulator for the box where they write as themselves. Apostrophes are left out
+// because HTML writes them as entities. A page is matched by the start of its path; the first match wins.
+const REQUIRED_TEXT: [prefix: string, texts: string[]][] = [
+  ["/conversations/", ["You (Sam)", "Demo tools", "Demo only", "Prospect (simulated)", "Send as Sam"]],
+  ["/conversations", ["Filter conversations by status", "Newest first"]],
+  ["/leads/", ["Why this score"]],
+  ["/leads", ["How scores work"]],
+  ["/settings", ["The assistant"]],
+];
+
 const ERROR_TEXT = ["Application error", "Internal Server Error", "This page couldn’t load", "Unhandled Runtime Error", "digest"];
 
 async function main() {
@@ -37,6 +48,7 @@ async function main() {
     ...leadIds.map((id) => `/leads/${id}`),
     "/review",
     "/conversations",
+    "/conversations?status=needs_you",
     ...threadIds.map((id) => `/conversations/${id}`),
     "/calls",
     "/settings",
@@ -49,12 +61,15 @@ async function main() {
     try {
       const response = await fetch(base + path, { headers: { cookie }, redirect: "manual", signal: AbortSignal.timeout(60_000) });
       const html = await response.text();
+      const missing = REQUIRED_TEXT.find(([prefix]) => path.startsWith(prefix))?.[1].filter((text) => !html.includes(text)) ?? [];
       const problem =
         response.status !== 200
           ? `HTTP ${response.status}`
           : ERROR_TEXT.find((text) => html.includes(text))
             ? `the page shows error text ("${ERROR_TEXT.find((text) => html.includes(text))}")`
-            : null;
+            : missing.length > 0
+              ? `the page does not show: ${missing.join(", ")}`
+              : null;
       if (problem) failures += 1;
       console.log(`${problem ? "❌" : "✅"} ${path} (${Date.now() - started} ms)${problem ? ` ${problem}` : ""}`);
     } catch (error) {

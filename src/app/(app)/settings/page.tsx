@@ -43,14 +43,14 @@ export default async function SettingsPage() {
         </CardHeader>
         <CardContent>
           {paused ? (
-            <form action={setPausedAction.bind(null, false)}>
+            <form action={setPausedAction.bind(null, false, "/settings")}>
               <SubmitButton pendingText="Working…">
                 <CirclePlay aria-hidden />
                 Resume the assistant
               </SubmitButton>
             </form>
           ) : (
-            <form action={setPausedAction.bind(null, true)}>
+            <form action={setPausedAction.bind(null, true, "/settings")}>
               <SubmitButton variant="outline" pendingText="Working…">
                 <CirclePause aria-hidden />
                 Pause the assistant

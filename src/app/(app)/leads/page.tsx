@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Building2, CircleAlert, Search } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
 import { CheckBadges, FitBadge } from "@/components/leads/fit-badge";
+import { ScoreGuide } from "@/components/leads/score-guide";
 import { WhyNowChips } from "@/components/leads/why-now-chips";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
@@ -51,6 +52,8 @@ export default async function LeadsPage(props: PageProps<"/leads">) {
         </span>
         <span className="font-semibold tabular-nums">{counts.ready}</span> ready for outreach
       </p>
+
+      <ScoreGuide />
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <nav aria-label="Filter leads" className="flex w-fit flex-wrap rounded-lg border bg-card p-1">

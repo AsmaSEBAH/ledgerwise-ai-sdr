@@ -11,9 +11,11 @@ import { draftFirstEmail } from "@/lib/write/draft";
 export async function writeEmailAction(companyId: number): Promise<void> {
   await requireSession(); // server actions can be called directly, so check again here
   let problem: string | null = null;
+  let emailId: number | null = null;
   try {
     const outcome = await draftFirstEmail(companyId, { force: true, deadlineAt: Date.now() + WEB_REQUEST_BUDGET_MS });
     if (outcome.status === "skipped") problem = outcome.reason;
+    else emailId = outcome.emailId;
   } catch (error) {
     console.error("Writing an email failed:", error instanceof Error ? error.message : error);
     problem = "The assistant could not write the email right now (the AI service is busy). Please try again in a minute.";
@@ -25,5 +27,6 @@ export async function writeEmailAction(companyId: number): Promise<void> {
   }
   revalidatePath("/review");
   revalidatePath("/");
-  redirect("/review?notice=drafted");
+  // Straight to the new email (the review screen shows one email at a time).
+  redirect(emailId === null ? "/review?notice=drafted" : `/review?email=${emailId}&notice=drafted`);
 }

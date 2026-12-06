@@ -24,7 +24,26 @@ export type ReviewItem = {
   facts: EvidenceItem[];
 };
 
-/** Drafts waiting for a person: first the ones the assistant could not finish, then the best leads. */
+// The queue of emails waiting for a person: first the ones the assistant could not finish, then the best
+// leads. One definition, used by the list AND by the "which email is next?" lookup, so they cannot disagree.
+const WAITING = and(eq(emails.kind, "first_email"), inArray(emails.status, ["pending_review", "needs_human"]));
+const QUEUE_ORDER = [sql`case when ${emails.status} = 'needs_human' then 0 else 1 end`, desc(qualifications.score), emails.id] as const;
+
+/** The ids of the waiting emails, in the order the review screen shows them. */
+export async function reviewQueueIds(): Promise<number[]> {
+  await requireSession();
+  const rows = await getDb()
+    .select({ id: emails.id })
+    .from(emails)
+    .innerJoin(contacts, eq(contacts.id, emails.contactId))
+    .innerJoin(companies, eq(companies.id, contacts.companyId))
+    .innerJoin(qualifications, eq(qualifications.companyId, companies.id))
+    .where(WAITING)
+    .orderBy(...QUEUE_ORDER);
+  return rows.map((row) => row.id);
+}
+
+/** Drafts waiting for a person, in queue order. */
 export async function listReviewItems(): Promise<ReviewItem[]> {
   await requireSession();
   const db = getDb();
@@ -51,8 +70,8 @@ export async function listReviewItems(): Promise<ReviewItem[]> {
     .innerJoin(contacts, eq(contacts.id, emails.contactId))
     .innerJoin(companies, eq(companies.id, contacts.companyId))
     .innerJoin(qualifications, eq(qualifications.companyId, companies.id))
-    .where(and(eq(emails.kind, "first_email"), inArray(emails.status, ["pending_review", "needs_human"])))
-    .orderBy(sql`case when ${emails.status} = 'needs_human' then 0 else 1 end`, desc(qualifications.score), emails.id);
+    .where(WAITING)
+    .orderBy(...QUEUE_ORDER);
 
   const wanted = [...new Set(rows.flatMap((row) => row.evidenceIds))];
   const facts =

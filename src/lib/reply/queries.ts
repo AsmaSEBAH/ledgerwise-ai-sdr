@@ -156,14 +156,30 @@ export async function listCalls(): Promise<{ upcoming: CallRow[]; past: CallRow[
   return { upcoming: rows.filter((row) => row.startAt.getTime() >= now), past: rows.filter((row) => row.startAt.getTime() < now).reverse() };
 }
 
-/** The three numbers at the top of the Today page. */
-export async function todayCounts(): Promise<{ emailsToReview: number; needYou: number; callsBooked: number }> {
+/** What the Today page shows: three numbers, and which call is next. */
+export type TodayCounts = {
+  emailsToReview: number;
+  needYou: number;
+  callsBooked: number;
+  nextCall: { startAt: Date; contactName: string; companyName: string } | null;
+};
+
+export async function todayCounts(): Promise<TodayCounts> {
   await requireSession();
   const db = getDb();
-  const [[review], [needYou], [calls]] = await Promise.all([
+  const upcoming = and(eq(bookings.status, "confirmed"), gte(bookings.startAt, new Date()));
+  const [[review], [needYou], [calls], [next]] = await Promise.all([
     db.select({ n: count() }).from(emails).where(and(eq(emails.kind, "first_email"), inArray(emails.status, ["pending_review", "needs_human"]))),
     db.select({ n: count() }).from(threads).where(eq(threads.status, "needs_human")),
-    db.select({ n: count() }).from(bookings).where(and(eq(bookings.status, "confirmed"), gte(bookings.startAt, new Date()))),
+    db.select({ n: count() }).from(bookings).where(upcoming),
+    db
+      .select({ startAt: bookings.startAt, contactName: contacts.name, companyName: companies.name })
+      .from(bookings)
+      .innerJoin(contacts, eq(contacts.id, bookings.contactId))
+      .innerJoin(companies, eq(companies.id, contacts.companyId))
+      .where(upcoming)
+      .orderBy(asc(bookings.startAt))
+      .limit(1),
   ]);
-  return { emailsToReview: review.n, needYou: needYou.n, callsBooked: calls.n };
+  return { emailsToReview: review.n, needYou: needYou.n, callsBooked: calls.n, nextCall: next ?? null };
 }

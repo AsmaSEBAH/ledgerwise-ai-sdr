@@ -9,7 +9,7 @@ import { settings } from "@/lib/db/schema";
 import { logEvent } from "@/lib/events";
 
 /** Pause or resume the assistant. While paused, sendEmail() refuses everything and replies wait for a person. */
-export async function setPausedAction(paused: boolean): Promise<void> {
+export async function setPausedAction(paused: boolean, returnTo: string = "/settings"): Promise<void> {
   const session = await requireSession(); // server actions can be called directly, so check again here
   await getDb().update(settings).set({ agentPaused: paused, updatedAt: new Date() }).where(eq(settings.id, 1));
   await logEvent({
@@ -20,5 +20,7 @@ export async function setPausedAction(paused: boolean): Promise<void> {
   });
   revalidatePath("/settings");
   revalidatePath("/", "layout");
-  redirect("/settings");
+  // The button is on Settings and on Today: go back to the page it was pressed on. Only these two are
+  // allowed, because the argument comes from the browser.
+  redirect(returnTo === "/" ? "/" : "/settings");
 }
