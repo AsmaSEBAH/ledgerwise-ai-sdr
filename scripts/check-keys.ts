@@ -5,9 +5,10 @@
 import "./load-env";
 import { neon } from "@neondatabase/serverless";
 import { z } from "zod";
+import { MODEL_CHAIN } from "@/lib/ai/models";
+import { eventTypeConfigFromEnv, findEventType } from "@/lib/calendar/event-type";
 
 const TIMEOUT_MS = 15_000;
-const CAL_API_VERSION_EVENT_TYPES = "2026-06-12"; // each Cal.com v2 endpoint has its own version
 
 type CheckResult = { ok: boolean; text: string };
 type Check = { name: string; run: () => Promise<CheckResult> };
@@ -133,7 +134,23 @@ async function checkMistral(): Promise<CheckResult> {
   const ids = [
     ...new Set(parsed.data.filter((m) => m.capabilities?.completion_chat).map((m) => m.id)),
   ].sort();
-  return ok(`${ids.length} chat models: ${ids.join(", ")}`);
+
+  // Listing models works even when the account may not call them (no plan chosen: HTTP 402),
+  // so one 1-token chat request with the model the app uses proves the key is really usable.
+  const model = MODEL_CHAIN.find((ref) => ref.provider === "mistral")?.model ?? "mistral-medium-latest";
+  const chat = await getJson("https://api.mistral.ai/v1/chat/completions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model, messages: [{ role: "user", content: "Say OK." }], max_tokens: 1 }),
+  });
+  if (chat.status === 402) {
+    return fail(
+      `the key is valid, but ${model} refuses chat calls (HTTP 402: no plan). ` +
+        "Choose the free Experiment plan in the Mistral console. Until then the app uses Gemini.",
+    );
+  }
+  if (chat.status !== 200) return httpFailure(chat.status, chat.body);
+  return ok(`a test chat call to ${model} works · ${ids.length} chat models: ${ids.join(", ")}`);
 }
 
 async function checkGemini(): Promise<CheckResult> {
@@ -192,29 +209,10 @@ async function checkTavily(): Promise<CheckResult> {
 }
 
 async function checkCal(): Promise<CheckResult> {
-  const key = process.env.CAL_API_KEY;
-  const eventTypeId = process.env.CAL_EVENT_TYPE_ID?.trim();
-  if (!key && !eventTypeId) return notSet("CAL_API_KEY", "CAL_EVENT_TYPE_ID");
-  if (!key) return notSet("CAL_API_KEY");
-  if (!eventTypeId) return notSet("CAL_EVENT_TYPE_ID");
-  const looksValid =
-    /^\d+$/.test(eventTypeId) || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(eventTypeId);
-  if (!looksValid) {
-    return fail(
-      "CAL_EVENT_TYPE_ID should be only the number at the end of app.cal.com/event-types/<ID>" +
-        (eventTypeId.includes("/") ? " (it looks like a full link)" : ""),
-    );
-  }
-  const { status, body } = await getJson(
-    `https://api.cal.com/v2/event-types/${encodeURIComponent(eventTypeId)}`,
-    { headers: { Authorization: `Bearer ${key}`, "cal-api-version": CAL_API_VERSION_EVENT_TYPES } },
-  );
-  if (status !== 200) return httpFailure(status, body);
-
-  const parsed = z
-    .object({ data: z.object({ title: z.string(), lengthInMinutes: z.number() }) })
-    .parse(body);
-  return ok(`event type "${parsed.data.title}", ${parsed.data.lengthInMinutes} minutes`);
+  // The event type is found from CAL_USERNAME + CAL_EVENT_SLUG (CAL_EVENT_TYPE_ID is optional).
+  const eventType = await findEventType(eventTypeConfigFromEnv());
+  const text = `event type #${eventType.id} "${eventType.title}", ${eventType.lengthInMinutes} minutes`;
+  return ok(eventType.note ? `${text} (note: ${eventType.note})` : text);
 }
 
 const SERVICE_CHECKS: Check[] = [
@@ -242,6 +240,7 @@ const SETTING_CHECKS: Check[] = [
   { name: "DEMO_USER_PASSWORD", run: isSet("DEMO_USER_PASSWORD") },
   { name: "DEMO_ATTENDEE_EMAIL", run: isSet("DEMO_ATTENDEE_EMAIL") },
   { name: "CAL_USERNAME", run: isSet("CAL_USERNAME") },
+  { name: "CAL_EVENT_SLUG", run: isSet("CAL_EVENT_SLUG") },
 ];
 
 async function runAll(checks: Check[]): Promise<number> {

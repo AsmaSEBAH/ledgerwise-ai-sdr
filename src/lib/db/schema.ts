@@ -31,8 +31,25 @@ const updatedAt = () =>
 
 // ---------- Allowed values ----------
 
-export const RESEARCH_STATUSES = ["pending", "done", "failed"] as const;
-export const QUALIFICATION_TIERS = ["A", "B", "C", "not_a_fit"] as const;
+// "skipped": the website we found belongs to a different business with the same name; nothing is kept.
+export const RESEARCH_STATUSES = ["pending", "done", "failed", "skipped"] as const;
+// Strong fit >= 70, Good fit 50-69, Weak fit 30-49, Not a fit < 30 or a failed gate.
+export const QUALIFICATION_TIERS = ["strong", "good", "weak", "not_a_fit"] as const;
+export const EVIDENCE_CATEGORIES = [
+  "location",
+  "products",
+  "sales_channels",
+  "size",
+  "funding",
+  "hiring",
+  "expansion",
+  "contact",
+  "platform", // written only by the code-run Shopify check, never by the LLM
+] as const;
+export const SIGNAL_TYPES = ["hiring", "funding", "new_channel"] as const;
+export const CANDIDATE_STATUSES = ["new", "done", "skipped", "failed"] as const;
+export const FETCH_METHODS = ["tavily_extract", "tavily_search", "direct"] as const;
+export const TAVILY_ENDPOINTS = ["search", "extract"] as const;
 export const EMAIL_KINDS = ["first_email", "reply"] as const;
 export const EMAIL_STATUSES = ["pending_review", "approved", "rejected", "sent", "cancelled"] as const;
 export const THREAD_MODES = ["agent", "human"] as const;
@@ -103,13 +120,16 @@ export const evidence = pgTable(
     companyId: integer("company_id")
       .notNull()
       .references(() => companies.id, { onDelete: "cascade" }),
-    category: text("category").notNull(), // e.g. platform, hiring, funding (defined in phase 2)
+    category: text("category", { enum: EVIDENCE_CATEGORIES }).notNull(),
     fact: text("fact").notNull(),
     quote: text("quote").notNull(), // exact words from the page
     sourceUrl: text("source_url").notNull(),
     sourceTitle: text("source_title"),
     // true only if the quote was found in the fetched page text
     verified: boolean("verified").notNull().default(false),
+    // Why a quote was rejected (null when verified). Rejected rows are kept for the audit trail
+    // and for the research summary, but no screen and no qualification step ever reads them.
+    rejectionReason: text("rejection_reason"),
     createdAt: createdAt(),
   },
   (table) => [index("evidence_company_id_idx").on(table.companyId)],
@@ -127,6 +147,8 @@ export const contacts = pgTable(
     email: text("email"),
     linkedinUrl: text("linkedin_url"),
     sourceUrl: text("source_url"), // where we found this person
+    // The verified quote that proves this person's name and role (shown on the contact card).
+    evidenceId: integer("evidence_id").references(() => evidence.id, { onDelete: "set null" }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -142,11 +164,61 @@ export const qualifications = pgTable("qualifications", {
     .references(() => companies.id, { onDelete: "cascade" }),
   score: integer("score").notNull(),
   tier: text("tier", { enum: QUALIFICATION_TIERS }).notNull(),
+  // true when a gate (US-based, sells online) could not be confirmed: a person should check.
+  needsReview: boolean("needs_review").notNull().default(false),
   criteria: jsonb("criteria").$type<CriterionJudgment[]>().notNull(),
   summary: text("summary").notNull(),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });
+
+/**
+ * Brands found by discovery, before we know their website. Kept apart from `companies`
+ * because a job post often has no website, and companies.domain is required and unique.
+ */
+export const candidates = pgTable(
+  "candidates",
+  {
+    id: id(),
+    name: text("name").notNull(),
+    nameKey: text("name_key").notNull(), // lowercase letters and digits only, for deduplication
+    domain: text("domain"), // known only when the search result or the brand's site gave it
+    signal: text("signal", { enum: SIGNAL_TYPES }).notNull(),
+    sourceUrl: text("source_url").notNull(), // the job post or article that mentioned the brand
+    sourceTitle: text("source_title"),
+    sourcePublishedAt: timestamp("source_published_at", { withTimezone: true }),
+    status: text("status", { enum: CANDIDATE_STATUSES }).notNull().default("new"),
+    skipReason: text("skip_reason"), // plain English, e.g. "marketplace"
+    companyId: integer("company_id").references(() => companies.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (table) => [uniqueIndex("candidates_name_key_idx").on(table.nameKey)],
+);
+
+/** The text of every page we read. Quotes are verified against this text, and only this text. */
+export const sourcePages = pgTable("source_pages", {
+  id: id(),
+  url: text("url").notNull().unique(),
+  title: text("title"),
+  text: text("text").notNull(),
+  fetchMethod: text("fetch_method", { enum: FETCH_METHODS }).notNull(),
+  publishedAt: timestamp("published_at", { withTimezone: true }),
+  fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Every Tavily answer, so a rerun never spends credits twice for the same query or URL. */
+export const tavilyCache = pgTable(
+  "tavily_cache",
+  {
+    id: id(),
+    endpoint: text("endpoint", { enum: TAVILY_ENDPOINTS }).notNull(),
+    cacheKey: text("cache_key").notNull(), // the query plus its options, or the page URL
+    response: jsonb("response").$type<unknown>().notNull(),
+    credits: integer("credits").notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (table) => [uniqueIndex("tavily_cache_key_idx").on(table.endpoint, table.cacheKey)],
+);
 
 // ---------- Conversations ----------
 

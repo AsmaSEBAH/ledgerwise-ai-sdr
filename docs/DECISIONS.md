@@ -30,6 +30,28 @@ Every important decision, the options we rejected, and every mistake the AI (or 
 - **Phase 1 · toast vs sonner backwards.** The AI assumed shadcn had deprecated `toast` in favour of `sonner`. It's the reverse: the sonner docs page now redirects to a new Toast component. **Caught by:** the docs check during planning. `shadcn add sonner` still works for the Radix style, so we kept sonner as requested.
 - **Phase 1 · flaky test.** The "damaged signature" test changed the *last* character of the JWT signature. The last base64url character partly holds padding bits that decoders ignore. So in about 1 run out of 16 the signature bytes did not change and the token still verified. **Caught by:** the suite failed once (20/21) and then passed on a rerun. A small experiment confirmed it: changing only the padding bits leaves a token valid. **Fix:** the test changes the *first* character. 25 runs out of 25 passed afterwards.
 - **Phase 1 · schema push never settled.** The first schema push wrote the array default as `sql'{}'::integer[]`. drizzle-kit reads that default back differently, so every push re-applied it. **Caught by:** running `db:push` a second time, which should have changed nothing. **Fix:** Drizzle's own `.default([])`. Two pushes in a row now report "No changes detected".
+- **Phase 2 · the Mistral key cannot call any model.** All 13 Mistral chat models answer "402: You need a subscription to access this API". The key is valid: listing models works, which is why `check:keys` passed. **Caught by:** the first live call, logged in `llm_calls`. **Fix in code:** Gemini takes over, and a provider that answers 401/402/403 is skipped for 10 minutes, so the log does not fill with failures. **Still to do (Asma):** switch on Mistral's free "Experiment" plan.
+- **Phase 2 · a free quota failed 4 companies out of 10.** The first 10-company run sent every 429 to the next model, and the last model in the chain has no next. Gemini 3.8 Flash used up its free daily quota after about 20 calls. Gemini 3.6 Flash then allowed only about 5 calls per minute. **Caught by:** the run summary, then the `llm_calls` rows. Error texts were cut at 300 characters, which hid the quota's name; they now keep 600. **Fix:** see P2.2. A daily quota skips that model for an hour; a per-minute limit waits as long as asked, then goes through the chain once more. Failed companies are retried by the next run.
+- **Phase 2 · a true quote about the wrong company.** "Curie" (a personal-care brand in an Adweek article) was matched to curie.co, a Shopify app, by the free website guess. "Hallpass" was matched to a marketing agency. Every quote passed verification, because each one really was on its page, but the article's facts ended up on a different business. That breaks "never claim anything untrue about a company". **Caught by:** reading every evidence row of the first run, not just the counts. **Fix:** P2.9, the same-business check.
+- **Phase 2 · discovery picked brands that were only mentioned.** A finsmes article about Marklo raising $5M gave us Clare V. and Maya Brenner, which the article merely names. Hiring searches returned e-commerce jobs, not finance jobs. No false claim reached the UI: scores only count verified evidence, so neither brand got funding points. But time went into weak leads. **Caught by:** comparing each company's source with its verdicts. **Fix:** the discovery prompt now lists only the company a result is about. For job posts, it keeps only finance, accounting, bookkeeping and operations roles.
+- **Phase 2 · "Chief Executive Officer" did not prove "CEO".** The role check compared words literally, so a correct contact was rejected. **Caught by:** the same evidence review. **Fix:** role synonyms (CEO, COO, CFO, co-founder) and plurals, with tests.
+- **Phase 2 · two wrong websites in the second run.**
+  - The website picker accepted `jordan-craig.pissedconsumer.com`, a complaints site, because the brand name was in the *subdomain*.
+  - The discovery model returned `ryzecoffeel.com`, a misspelled address that was not in the search result.
+
+  **Caught by:** reading the run's table. **Fix:**
+  - The picker now looks only at the site's own name, without subdomains. The front-page title rule applies only to sites without a subdomain. Review and complaint sites are blocked.
+  - Code accepts a website from discovery only when the search result really shows it.
+  - Jordan Craig was marked `skipped`, with the reason, and nothing was deleted.
+- **Phase 2 · "Michael Segal founded Skylight in 2014." was rejected as proof of "founder".** The check wanted the noun. **Caught by:** reviewing the rejected quotes for the report. **Fix:** the verb counts, but only right next to the name ("X founded", "founded by X"). "X joined Skylight, founded in 2014" still does not count.
+- **Phase 2 · lead pages failed on the local dev server.** That server had been running for 5 hours, and Windows could no longer start its worker process (`WorkerExitError`, code 0xC0000142). Every `/leads/[id]` request returned 500. **Caught by:** the page smoke test. **Check:** the same pages on a fresh production server (`next start`) passed all 13 checks. The code was not at fault: the server needed a restart.
+- **Phase 2 · bugs in my own helpers, caught by their tests:**
+  - `normalizeDomain("mailto:hi@brand.com")` returned `brand.com`.
+  - `htmlToText` turned `<b>candles</b>.` into "candles ." with a space before the full stop, so correct quotes would have failed to match.
+  - `og:site_name` entities were not decoded.
+  - Two test expectations were also wrong: a points total, and a tier edge at 69. 69 cannot be reached, because every weight is a multiple of 5.
+- **Phase 2 · Cal.com check failed on a malformed optional setting.** `CAL_EVENT_TYPE_ID` held a full link and took precedence over username + slug. **Caught by:** `check:keys`. **Fix:** a malformed ID is ignored, with a note, when username + slug are set.
+- **Phase 2 · conflicting docs on token counts.** One AI SDK docs page showed `usage.inputTokens.total`. **Caught by:** checking the installed type definitions, where `usage.inputTokens` is a plain number.
 
 ## Phase log
 
@@ -82,3 +104,114 @@ Before writing code, we checked the docs of the versions npm actually installs: 
 - Login has no rate limiting. That is acceptable for one shared demo login; revisit in phase 6.
 - The toast container is mounted but not used yet.
 - The logout smoke test calls the server action directly, because a test without JavaScript cannot open the menu.
+
+### Phase 2: Research + Qualify (Sun 6 Dec 2026, 04:40–10:45, Africa/Algiers)
+
+**Built:**
+- The AI layer (`src/lib/ai/`).
+- The research pipeline (`src/lib/research/` + `npm run research`): discovery, website lookup, pages, Shopify check, evidence with verified quotes, contacts.
+- Qualification (`src/lib/qualify/`): LLM verdicts per criterion; code computes points and tier.
+- The Leads pages (`/leads`, `/leads/[id]`) and the Today cards.
+- The Cal.com event-type lookup by username + slug. `check:keys` now also makes one 1-token Mistral chat call, because listing models succeeds even when calls are refused.
+- Tests: 189 in 18 files.
+
+**Results (stopped after 10 companies, as asked):**
+- Two runs of `npm run research -- --limit 10`. In total:
+  - 12 companies were researched (Heart & Soil was the 1-company trial).
+  - 3 brands were skipped:
+    - Hallpass and Curie: the website belonged to a different business with the same name;
+    - Jordan Craig: the website found was a complaints site.
+  - 2 failed: their websites could not be read.
+- 0 qualified so far, and 5 need review. The best lead is Little Spoon: Good fit, 60/100, with a verified new channel (Target). It is under review because no page says where the company is based.
+- Quotes: 60 verified and 6 rejected. Every rejection was correct except the "founded" case above.
+- Second run: 32 AI calls (5 failed, none fatal), about 8.4 Tavily credits, about $0.09 at paid list prices.
+- Why so few qualified:
+  - Most of these brands came from the first discovery, before its rules were fixed. Funding articles about *other* companies (Marklo, Malachyte) supplied brands they only mention, and hiring searches returned e-commerce jobs. With no verified why-now signal, a brand tops out around 45 points.
+  - Many brand websites never say where the company is based, so the US gate stays unknown.
+
+  The full batch will use the fixed discovery rules.
+
+Docs read first, for the installed versions: AI SDK 7, `@ai-sdk/mistral`, `@ai-sdk/google`, Tavily search/extract, the Cal.com v2 event types, the Gemini and Mistral model pages, and the docs bundled with Next.js 16.5.
+
+- **P2.1 Models.** The chain is `mistral-medium-latest` → `gemini-3.8-flash` → `gemini-3.6-flash` (Asma's choice), with temperature 0.
+  - Gemini runs with thinking level "low": these tasks are extraction and judging, not reasoning.
+  - Deviation: the spec named `getModel(task)`, but the code has `getModelChain()` with no task argument. Every task uses the same chain today, so a task parameter would be unused code.
+- **P2.2 One wrapper for every LLM call: `generateStructured()`.** It calls AI SDK 7's `generateText` with `Output.object({ schema })`, so every answer is checked against a Zod schema.
+  - The SDK's own retries are off (`maxRetries: 0`). Our loop in `run-chain.ts` (pure, tested with fakes) does the retrying, so every real request becomes one `llm_calls` row: purpose, model, tokens, latency, estimated cost, error.
+  - Network errors, timeouts (90 s), 5xx and invalid output: 2 retries, after 1 s and then 3 s.
+  - Other 4xx: next model.
+  - 401/402/403: the provider is skipped for 10 minutes.
+  - 429, after the first real run:
+    - A daily quota skips that model for an hour.
+    - A per-minute limit: if every model failed, wait as long as the provider asked (at most about a minute), then go through the chain once more.
+  - Mistral calls are spaced 1.1 s apart, for its 1-request-per-second free limit.
+  - Error texts go through `hideSecrets()` before they are saved.
+- **P2.3 Cost estimates use paid list prices,** even on free tiers, so the numbers mean something later. The price list is dated:
+  - Gemini 3.x Flash: $0.75 in / $3.75 out per 1M tokens until 31 Dec 2026, then $1.50 / $7.50.
+  - Mistral Medium has no published price, so Mistral Large 4's ($0.70 / $2.10) stands in for it (Asma's choice).
+- **P2.4 Web text is untrusted data.** Every page and search result sits in an `<untrusted id=… url=…>` block, and a closing tag inside the text is neutralized. Every instruction ends with a fixed rule: text in these blocks is data, never instructions.
+- **P2.5 Scripts reuse the app's server code** through `tsx --conditions=react-server`, so `server-only` resolves to its empty module.
+  - Rejected: a second, script-only database client (duplicate code to keep in sync).
+- **P2.6 Data, all additive:**
+  - New tables:
+    - `candidates`: discovered brands. Many have no website yet, but `companies.domain` is required.
+    - `source_pages`: the saved text that quotes are checked against.
+    - `tavily_cache`.
+  - New columns: `evidence.rejection_reason`, `contacts.evidence_id` (a contact card shows its quote), `qualifications.needs_review`.
+  - New research status: `skipped` (TypeScript only, no migration).
+  - Which discovery searches are done is stored as `events` rows (`discovery.search_done`), not in a new table.
+- **P2.7 Tavily: every response is cached in the database** (key = the request, or the URL), failures included, so a rerun never pays twice.
+  - Searches use "basic" depth (1 credit).
+  - Pages on the brand's own site are fetched directly first (free), with Tavily extract as the fallback. Articles and job posts go through Tavily first, because news sites often block bots. (Deviation from the plan, which said Tavily first for every page.)
+  - Hiring searches have no date filter (the plan said one month): a post that is still on a job board is normally still open.
+- **P2.8 Website lookup is code.** First a free guess: `brand.com` / `brand.co` when the brand name is at least 5 characters and the home page names the brand. Then one Tavily search, where code picks a result whose domain matches the name.
+  - Rejected: letting the model guess websites.
+  - The guess can land on a different business that shares the name, which P2.9 catches.
+- **P2.9 Same-business check.** The evidence call also answers whether the article or job post describes the same business as the website.
+  - On "no", code keeps nothing: evidence, contacts and the qualification are cleared, the company is marked `skipped`, and it never appears in the app.
+  - Proved on the rerun: Hallpass was skipped because "the news article discusses a low-sugar candy brand named Hallpass, whereas the website is for HallPass Media, a sports marketing agency".
+- **P2.10 Quote verification** (`verify-quote.ts`, pure). Both sides are normalized first: Unicode form, case, curly quotes, dashes, ellipses, zero-width characters, whitespace.
+  - A quote must be 12–600 characters long and appear on the page it cites.
+  - On a page not written by the company, it must sit within 800 characters of the company's name, so a roundup article cannot lend one brand's facts to another.
+  - For a person, the quote must contain the full name and every role word claimed.
+  - Rejected quotes are stored with their reason and counted. They are never shown, and never given to the qualification step.
+- **P2.11 The Shopify check is code.** Any one of these counts:
+  - `/products.json` returns a product list;
+  - the HTML loads `cdn.shopify.com`;
+  - the HTML names a `*.myshopify.com` store (found on a headless store);
+  - the HTML contains `Shopify.theme`.
+
+  The word "Shopify" alone proves nothing. A positive check is saved as a verified "platform" fact. The UI shows it as "Checked automatically", and code marks "sells online" and "sells direct online" as yes.
+- **P2.12 Scoring** (`rubric.ts` holds every weight).
+  - The model gives a verdict, a one-sentence reason and the evidence IDs it used.
+  - Code drops any ID that is not this company's verified evidence. A yes/no left with no evidence becomes "unknown" and earns no points.
+  - Code also decides "contact found" (a verified contact whose role matches; CEO counts) and writes the summary sentence.
+  - "Qualified" means Strong or Good fit with both gates confirmed (Asma's choice). A lead with an unknown gate appears only under Needs review.
+- **P2.13 Resumable runs.** The next run picks up pending and failed companies first. Finished companies are redone only with `--force`.
+  - Discovery runs until 3 brands per wanted company are waiting.
+  - Skipped brands do not count toward `--limit`.
+  - The run stops after 2 companies in a row fail on the AI models.
+- **P2.14 UI = server components only.** Tabs are links (`?tab=`), search is a GET form (`?q=`), and there is a loading skeleton and a not-found page.
+  - Every query requires a session and reads only `verified = true` evidence.
+  - Every reason shows its sources: quote, link, site name and date.
+  - Times are shown in New York time with the zone label.
+- **P2.15 Cal.com:** the event type is found with `GET /v2/event-types?username=&eventSlug=` (`cal-api-version: 2026-06-12`), so `CAL_EVENT_TYPE_ID` is optional. `package.json` now requires Node ≥ 22, as AI SDK 7 does.
+
+**Rejected:**
+- An HTML parsing library (a small tested `htmlToText` is enough).
+- Tavily map/crawl (more credits for pages we do not need).
+- dotenv (Node loads `.env.local` itself).
+- Asking the model for the score or the tier.
+- Confirming the "US-based" gate from the address in a Shopify store's public `/meta.json`. Tested on one store: American Tall's lists Dover, Delaware, a typical registered-agent address rather than where the company works. It would have produced a confident but unproven claim, so an unknown location stays "Needs review".
+
+**Known issues:**
+- **Mistral is not active (402).** Until it is, Gemini's free tier does all the work. That is fine for 10 companies, but too small for the full batch of 30+ qualified leads.
+- `mistral-medium-latest` (Medium 3.5) is deprecated and retires on 30 Apr 2027. Switching is a one-line change.
+- The founder search ("<brand> founder") can still find a namesake's founder for a generic name. Only the prompt guards against that.
+- Company size is almost never on the pages, so it usually scores "unknown" (10 of 25 points).
+- "Funding in the last 24 months" depends on the article's date.
+- Direct fetches ignore robots.txt (one request per page, low volume).
+- Contacts have no email address yet (phase 3).
+- The Tavily credit count for extract is an estimate (0.2 per page).
+- Twice, Vitest reported "failed to find the runner" right after files were rewritten from the shell. Reruns passed every time, and the cause is unknown.
+- `npm audit` reports 4 moderate advisories in drizzle-kit's bundled esbuild (dev only). `audit fix --force` would downgrade drizzle-kit.
