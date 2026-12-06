@@ -105,7 +105,7 @@ Before writing code, we checked the docs of the versions npm actually installs: 
 - The toast container is mounted but not used yet.
 - The logout smoke test calls the server action directly, because a test without JavaScript cannot open the menu.
 
-### Phase 2: Research + Qualify (Sun 6 Dec 2026, 04:40–10:45, Africa/Algiers)
+### Phase 2: Research + Qualify (Sun 6 Dec 2026, 04:40–09:35, Africa/Algiers)
 
 **Built:**
 - The AI layer (`src/lib/ai/`).
