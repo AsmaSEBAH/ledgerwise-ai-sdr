@@ -5,6 +5,11 @@
 //     - network trouble, timeouts, 5xx errors and invalid output: try again, up to 2 more times,
 //       waiting 1 s and then 3 s;
 //     - a 429 ("too many requests") or any other 4xx: go to the next model straight away.
+//   - a model that does not answer in time is NOT asked again: a hanging model rarely recovers within
+//     seconds, so the next model is tried and the slow one is skipped for a few minutes;
+//   - a request that has a deadline (a web page waiting for the answer) never starts an attempt or a
+//     wait that cannot finish before it. Vercel kills a function after 60 s; a clear "ran out of time"
+//     error, which the callers turn into "a person should handle this", is better than a blank 504.
 //   Rate limits (429), learned from the first real run on free tiers:
 //     - "daily quota used up": that model is skipped for an hour (it would fail all day);
 //     - "too many requests this minute": if EVERY model failed and at least one only asked us to
@@ -30,6 +35,12 @@ export const DEFAULT_BACKOFF_MS = [1000, 3000];
 
 export type ErrorAction = "retry" | "next_model";
 
+/** A request that was cut off because the model did not answer in time (AbortSignal.timeout). */
+export function isTimeout(error: unknown): boolean {
+  const name = (error as { name?: unknown } | null)?.name;
+  return name === "TimeoutError" || /aborted due to timeout|timed out/i.test(error instanceof Error ? error.message : String(error));
+}
+
 function statusOf(error: unknown): number | undefined {
   const status = (error as { statusCode?: unknown } | null)?.statusCode;
   return typeof status === "number" ? status : undefined;
@@ -42,7 +53,8 @@ export function classifyError(error: unknown): ErrorAction {
     if (status === 408 || status >= 500) return "retry";
     return "next_model"; // 429, 400, 401, 403, 404 ...
   }
-  // No HTTP status: a network error, a timeout, or output that did not match the schema.
+  if (isTimeout(error)) return "next_model";
+  // No HTTP status: a network error or output that did not match the schema.
   return "retry";
 }
 
@@ -52,6 +64,11 @@ export function classifyError(error: unknown): ErrorAction {
 const ACCOUNT_PROBLEM_STATUSES = [401, 402, 403];
 export const PROVIDER_PAUSE_MS = 10 * 60 * 1000;
 export const DAILY_LIMIT_PAUSE_MS = 60 * 60 * 1000;
+export const TIMEOUT_PAUSE_MS = 5 * 60 * 1000;
+/** Vercel stops a page or route after 60 s (maxDuration), so a web request asks the models for at most this long and keeps the rest for saving. */
+export const WEB_REQUEST_BUDGET_MS = 45_000;
+/** Less time than this is not worth starting an attempt for: it would be cut off before it could answer. */
+export const MIN_ATTEMPT_MS = 2000;
 
 export function isAccountProblem(error: unknown): boolean {
   const status = statusOf(error);
@@ -135,13 +152,15 @@ export class AllModelsFailedError extends Error {
 
 export async function runWithFallback<T>(options: {
   chain: ModelRef[];
-  /** One real request to one model. Throws on failure. */
-  attempt: (ref: ModelRef) => Promise<AttemptSuccess<T>>;
+  /** One real request to one model. Throws on failure. `remainingMs` is the time left before the deadline (null: no deadline). */
+  attempt: (ref: ModelRef, remainingMs: number | null) => Promise<AttemptSuccess<T>>;
   record: (entry: AttemptRecord) => Promise<void>;
   sleep?: (ms: number) => Promise<void>;
   backoffMs?: number[];
   now?: () => number;
   pauses?: Pauses;
+  /** When the answer is needed by (on the `now` clock). Nothing is started that cannot finish before it. */
+  deadlineAt?: number;
 }): Promise<T> {
   const {
     chain,
@@ -151,12 +170,20 @@ export async function runWithFallback<T>(options: {
     backoffMs = DEFAULT_BACKOFF_MS,
     now = () => Date.now(),
     pauses = sharedPauses,
+    deadlineAt,
   } = options;
+  const timeLeft = () => (deadlineAt === undefined ? null : deadlineAt - now());
+  /** Is there still room for a wait of `waitMs` followed by a useful attempt? */
+  const hasTimeAfter = (waitMs: number) => {
+    const left = timeLeft();
+    return left === null || left - waitMs >= MIN_ATTEMPT_MS;
+  };
   let failures: string[] = [];
 
   for (let round = 1; round <= 2; round++) {
     failures = [];
     let waitMs: number | null = null; // set when a model only asked us to slow down
+    let outOfTime = false;
 
     for (const ref of chain) {
       const skip = pauses.reasonToSkip(ref.provider, now()) ?? pauses.reasonToSkip(ref.model, now());
@@ -165,9 +192,13 @@ export async function runWithFallback<T>(options: {
         continue;
       }
       for (let tryNumber = 0; tryNumber <= backoffMs.length; tryNumber++) {
+        if (!hasTimeAfter(0)) {
+          outOfTime = true;
+          break;
+        }
         const startedAt = now();
         try {
-          const result = await attempt(ref);
+          const result = await attempt(ref, timeLeft());
           await record({
             ref,
             ok: true,
@@ -181,6 +212,8 @@ export async function runWithFallback<T>(options: {
           if (isAccountProblem(error)) {
             pauses.pause(ref.provider, now(), PROVIDER_PAUSE_MS, `the ${ref.provider} account was refused a few minutes ago`);
           }
+          // A model that hangs would hang for the next request too: skip it for a few minutes.
+          if (isTimeout(error)) pauses.pause(ref.model, now(), TIMEOUT_PAUSE_MS, "it did not answer in time a moment ago");
           const limit = rateLimitOf(error);
           if (limit?.daily) pauses.pause(ref.model, now(), DAILY_LIMIT_PAUSE_MS, "its daily free quota is used up");
           else if (limit && limit.waitMs <= MAX_RATE_LIMIT_WAIT_MS) waitMs = Math.min(waitMs ?? limit.waitMs, limit.waitMs);
@@ -189,13 +222,28 @@ export async function runWithFallback<T>(options: {
             failures.push(`${ref.model}: ${shortReason(error)}`);
             break;
           }
+          if (!hasTimeAfter(backoffMs[tryNumber])) {
+            failures.push(`${ref.model}: ${shortReason(error)}`);
+            outOfTime = true;
+            break;
+          }
           await sleep(backoffMs[tryNumber]);
         }
       }
+      if (outOfTime) break;
     }
 
+    if (outOfTime) {
+      failures.push("no time left to try again");
+      break;
+    }
     if (waitMs === null || round === 2) break;
-    // Every model failed, but one only asked us to slow down: wait as asked, then one more round.
+    // Every model failed, but one only asked us to slow down: wait as asked, then one more round,
+    // unless the deadline would pass first.
+    if (!hasTimeAfter(waitMs + 1000)) {
+      failures.push("the rate limit would not clear before the deadline");
+      break;
+    }
     await sleep(waitMs + 1000);
   }
   throw new AllModelsFailedError(failures);

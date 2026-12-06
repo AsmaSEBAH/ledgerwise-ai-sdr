@@ -10,7 +10,10 @@ import { estimateCostUsd } from "./pricing";
 import { runWithFallback, type AttemptRecord, type ModelRef } from "./run-chain";
 import { UNTRUSTED_RULE } from "./untrusted";
 
-const REQUEST_TIMEOUT_MS = 90_000;
+// How long one request may take before the next model is tried. Reading web pages is slow; a
+// reply or an email takes 1-4 s, so a model that is silent after 15 s is hanging (free tiers do).
+const LONG_REQUEST_TIMEOUT_MS = 90_000;
+const SHORT_REQUEST_TIMEOUT_MS = 15_000;
 
 /** Where each attempt is logged. The default writes to the llm_calls table. */
 export type CallRecorder = (entry: AttemptRecord) => void | Promise<void>;
@@ -35,6 +38,12 @@ export type GenerateOptions<S extends z.ZodType> = {
   chain?: ModelRef[];
   /** Only for the evaluation, which must not write to the database. Default: the llm_calls table. */
   recorder?: CallRecorder;
+  /**
+   * For a person waiting on a web page: when (Date.now() time) the answer is needed by. After it,
+   * the call fails with "ran out of time" instead of being killed by the host (Vercel: 60 s).
+   * Scripts leave it out and may wait out rate limits.
+   */
+  deadlineAt?: number;
 };
 
 /** Every attempt, good or bad, becomes one row in llm_calls. A logging problem never breaks the call. */
@@ -77,7 +86,8 @@ function providerOptionsFor(ref: ModelRef): ProviderOptions | undefined {
 export async function generateStructured<S extends z.ZodType>(
   options: GenerateOptions<S>,
 ): Promise<z.infer<S>> {
-  const { purpose, schema, instructions, prompt, companyId, threadId, temperature = 0 } = options;
+  const { purpose, schema, instructions, prompt, companyId, threadId, temperature = 0, deadlineAt } = options;
+  const attemptTimeoutMs = options.size === "short" ? SHORT_REQUEST_TIMEOUT_MS : LONG_REQUEST_TIMEOUT_MS;
   const recorder: CallRecorder = options.recorder ?? ((entry) => recordInDatabase(purpose, { companyId, threadId }, entry));
 
   return runWithFallback<z.infer<S>>({
@@ -85,7 +95,8 @@ export async function generateStructured<S extends z.ZodType>(
     record: async (entry) => {
       await recorder(entry);
     },
-    attempt: async (ref) => {
+    deadlineAt,
+    attempt: async (ref, remainingMs) => {
       if (ref.provider === "mistral") await mistralSpacer.waitForTurn();
 
       const result = await generateText({
@@ -97,7 +108,7 @@ export async function generateStructured<S extends z.ZodType>(
         temperature,
         // Our own loop does the retrying, so that every real request is logged.
         maxRetries: 0,
-        abortSignal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        abortSignal: AbortSignal.timeout(Math.min(attemptTimeoutMs, remainingMs ?? attemptTimeoutMs)),
         providerOptions: providerOptionsFor(ref),
       });
 

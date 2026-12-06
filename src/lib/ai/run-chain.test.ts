@@ -5,10 +5,13 @@ import {
   DAILY_LIMIT_PAUSE_MS,
   DEFAULT_RATE_LIMIT_WAIT_MS,
   isAccountProblem,
+  isTimeout,
+  MIN_ATTEMPT_MS,
   Pauses,
   PROVIDER_PAUSE_MS,
   rateLimitOf,
   runWithFallback,
+  TIMEOUT_PAUSE_MS,
   type AttemptRecord,
   type ModelRef,
 } from "./run-chain";
@@ -267,5 +270,130 @@ describe("account problems (401, 402, 403)", () => {
     pauses.pause("google", 0, PROVIDER_PAUSE_MS, "the google account was refused a few minutes ago");
     const { outcome } = await run({}, undefined, pauses);
     await expect(outcome).rejects.toThrow(/skipped/);
+  });
+});
+
+// What a request cut off by AbortSignal.timeout() throws.
+const timeoutError = () => Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+
+describe("a model that does not answer in time", () => {
+  it("is recognised from its name or its message", () => {
+    expect(isTimeout(timeoutError())).toBe(true);
+    expect(isTimeout(new Error("The operation was aborted due to timeout"))).toBe(true);
+    expect(isTimeout(new Error("fetch failed"))).toBe(false);
+    expect(isTimeout(httpError(500))).toBe(false);
+  });
+
+  it("is not asked again: the next model is tried at once, without waiting", async () => {
+    const { outcome, calls, waits } = await run({ [GEMINI.model]: [timeoutError()], [GEMINI_OLD.model]: [{ value: "from the next model" }] }, [GEMINI, GEMINI_OLD]);
+    expect(await outcome).toBe("from the next model");
+    expect(calls).toEqual([GEMINI.model, GEMINI_OLD.model]);
+    expect(waits).toEqual([]);
+  });
+
+  it("is skipped for a few minutes, so the next request does not wait for it again", async () => {
+    const pauses = new Pauses();
+    let time = 0;
+    const clock = () => time;
+    const chain = [GEMINI, GEMINI_OLD];
+    const first = await run({ [GEMINI.model]: [timeoutError()], [GEMINI_OLD.model]: [{ value: "a" }] }, chain, pauses, clock);
+    expect(await first.outcome).toBe("a");
+
+    time = TIMEOUT_PAUSE_MS - 1;
+    const soon = await run({ [GEMINI_OLD.model]: [{ value: "b" }] }, chain, pauses, clock);
+    expect(await soon.outcome).toBe("b");
+    expect(soon.calls).toEqual([GEMINI_OLD.model]);
+
+    time = TIMEOUT_PAUSE_MS + 1;
+    const later = await run({ [GEMINI.model]: [{ value: "c" }] }, chain, pauses, clock);
+    expect(await later.outcome).toBe("c");
+    expect(later.calls).toEqual([GEMINI.model]);
+  });
+});
+
+describe("a deadline (a web page is waiting)", () => {
+  /** A fake clock: every attempt takes `attemptMs`, and a wait takes as long as asked. */
+  async function runWithDeadline(args: { script: Record<string, (Error | { value: string })[]>; chain: ModelRef[]; deadlineAt?: number; attemptMs: number }) {
+    let time = 0;
+    const calls: string[] = [];
+    const remaining: (number | null)[] = [];
+    const waits: number[] = [];
+    const position: Record<string, number> = {};
+    const outcome = runWithFallback<string>({
+      chain: args.chain,
+      pauses: new Pauses(),
+      now: () => time,
+      deadlineAt: args.deadlineAt,
+      record: async () => {},
+      sleep: async (ms) => {
+        waits.push(ms);
+        time += ms;
+      },
+      attempt: async (ref, remainingMs) => {
+        calls.push(ref.model);
+        remaining.push(remainingMs);
+        time += args.attemptMs;
+        const step = (position[ref.model] = (position[ref.model] ?? -1) + 1);
+        const next = args.script[ref.model]?.[step] ?? httpError(500);
+        if (next instanceof Error) throw next;
+        return { value: next.value };
+      },
+    });
+    return { outcome, calls, remaining, waits };
+  }
+
+  it("tells every attempt how much time is left (null when there is no deadline)", async () => {
+    const withDeadline = await runWithDeadline({ script: { [GEMINI.model]: [{ value: "ok" }] }, chain: [GEMINI], deadlineAt: 30_000, attemptMs: 1000 });
+    expect(await withDeadline.outcome).toBe("ok");
+    expect(withDeadline.remaining).toEqual([30_000]);
+
+    const without = await runWithDeadline({ script: { [GEMINI.model]: [{ value: "ok" }] }, chain: [GEMINI], attemptMs: 1000 });
+    await without.outcome;
+    expect(without.remaining).toEqual([null]);
+  });
+
+  it("starts no new attempt when too little time is left, and says so", async () => {
+    // The first model hangs for 9 s of a 10 s deadline: 1 s is left, less than a useful attempt needs.
+    const { outcome, calls } = await runWithDeadline({
+      script: { [GEMINI.model]: [timeoutError()], [GEMINI_OLD.model]: [{ value: "too late" }] },
+      chain: [GEMINI, GEMINI_OLD],
+      deadlineAt: 10_000,
+      attemptMs: 9000,
+    });
+    await expect(outcome).rejects.toBeInstanceOf(AllModelsFailedError);
+    await expect(outcome).rejects.toThrow(/no time left/);
+    expect(calls).toEqual([GEMINI.model]);
+    expect(MIN_ATTEMPT_MS).toBeGreaterThan(1000); // the premise of this test
+  });
+
+  it("does not start the 1 s or 3 s wait before a retry that could not finish", async () => {
+    const { outcome, calls, waits } = await runWithDeadline({ script: { [GEMINI.model]: [httpError(500), { value: "late" }] }, chain: [GEMINI], deadlineAt: 2500, attemptMs: 0 });
+    await expect(outcome).rejects.toThrow(/no time left/);
+    expect(calls).toHaveLength(1);
+    expect(waits).toEqual([]);
+  });
+
+  it("still retries when the deadline leaves room for the wait and the next attempt", async () => {
+    const { outcome, waits } = await runWithDeadline({ script: { [GEMINI.model]: [httpError(500), { value: "second try" }] }, chain: [GEMINI], deadlineAt: 20_000, attemptMs: 500 });
+    expect(await outcome).toBe("second try");
+    expect(waits).toEqual([1000]);
+  });
+
+  it("does not wait for a rate limit that would not clear before the deadline", async () => {
+    const { outcome, waits, calls } = await runWithDeadline({
+      script: { [GEMINI.model]: [rateLimited(30), { value: "never" }] },
+      chain: [GEMINI],
+      deadlineAt: 20_000,
+      attemptMs: 100,
+    });
+    await expect(outcome).rejects.toThrow(/would not clear before the deadline/);
+    expect(waits).toEqual([]);
+    expect(calls).toEqual([GEMINI.model]);
+  });
+
+  it("without a deadline, behaves as before: waits out a short rate limit and tries again", async () => {
+    const { outcome, waits } = await runWithDeadline({ script: { [GEMINI.model]: [rateLimited(12), { value: "after waiting" }] }, chain: [GEMINI], attemptMs: 100 });
+    expect(await outcome).toBe("after waiting");
+    expect(waits).toEqual([13_000]);
   });
 });

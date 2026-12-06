@@ -9,6 +9,8 @@ type StepOptions = {
   threadId?: number;
   /** Only the evaluation sets this, so that it writes nothing to the database. */
   recorder?: CallRecorder;
+  /** A web request must finish before the host cuts it off (see generateStructured). */
+  deadlineAt?: number;
 };
 
 /**

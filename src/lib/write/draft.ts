@@ -81,7 +81,7 @@ async function teamContact(company: { id: number; name: string }) {
  * Writes the first email for one qualified lead and saves it for review.
  * Only verified evidence goes to the model; code checks the draft before a person ever sees it.
  */
-export async function draftFirstEmail(companyId: number, options: { force?: boolean } = {}): Promise<DraftOutcome> {
+export async function draftFirstEmail(companyId: number, options: { force?: boolean; deadlineAt?: number } = {}): Promise<DraftOutcome> {
   const db = getDb();
   const [company] = await db.select().from(companies).where(eq(companies.id, companyId)).limit(1);
   if (!company || company.researchStatus !== "done") return { status: "skipped", reason: "This company has not been researched yet." };
@@ -152,6 +152,7 @@ export async function draftFirstEmail(companyId: number, options: { force?: bool
         size: "short",
         temperature: 0.4, // a little variety so two emails do not read the same
         companyId,
+        deadlineAt: options.deadlineAt,
       }),
   });
 

@@ -12,6 +12,7 @@ import { validateReply } from "./checks";
 import { confirmBookingText, wrapReply } from "./compose";
 import { decideReply, type DecideDeps } from "./decide";
 import { checkStop } from "./guard";
+import { WEB_REQUEST_BUDGET_MS } from "@/lib/ai/run-chain";
 import { modelSteps } from "./model-steps";
 import { sendReply } from "./outgoing";
 import {
@@ -48,7 +49,8 @@ export type HandleDeps = {
 };
 
 export function liveHandleDeps(threadId: number): HandleDeps {
-  const steps = modelSteps({ threadId });
+  // One deadline for all the model calls of this message: a hanging model must end in a hand-off to a person, not a 504.
+  const steps = modelSteps({ threadId, deadlineAt: Date.now() + WEB_REQUEST_BUDGET_MS });
   // The calendar is created on first use, so a missing Cal.com key hands the thread to a person
   // instead of breaking the whole message.
   const calendar = () => {
