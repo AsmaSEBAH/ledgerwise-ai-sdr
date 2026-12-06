@@ -7,7 +7,7 @@
 // It does not need the login password: it signs the same session cookie the login would, with
 // AUTH_SECRET from .env.local. Neither value is ever printed. It only reads pages (GET).
 import "./load-env";
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, ne } from "drizzle-orm";
 import { signSessionToken, SESSION_COOKIE } from "@/lib/auth/token";
 import { getDb } from "@/lib/db";
 import { companies, threads, users } from "@/lib/db/schema";
@@ -37,7 +37,8 @@ async function main() {
   const cookie = `${SESSION_COOKIE}=${await signSessionToken({ userId: user.id, email: user.email }, secret)}`;
 
   const leadIds = (await db.select({ id: companies.id }).from(companies).where(eq(companies.researchStatus, "done")).orderBy(asc(companies.id)).limit(3)).map((row) => row.id);
-  const threadIds = (await db.select({ id: threads.id }).from(threads).orderBy(asc(threads.id)).limit(3)).map((row) => row.id);
+  // Not stopped ones: a stopped conversation rightly has no "Send as Sam" box (nobody writes to them again).
+  const threadIds = (await db.select({ id: threads.id }).from(threads).where(ne(threads.status, "stopped")).orderBy(asc(threads.id)).limit(3)).map((row) => row.id);
   const paths = [
     "/",
     "/leads",
