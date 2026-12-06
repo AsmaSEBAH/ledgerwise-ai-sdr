@@ -67,6 +67,7 @@ export async function listReviewItems(): Promise<ReviewItem[]> {
             sourceUrl: evidence.sourceUrl,
             sourceTitle: evidence.sourceTitle,
             publishedAt: sourcePages.publishedAt,
+            fetchedAt: sourcePages.fetchedAt,
           })
           .from(evidence)
           .leftJoin(sourcePages, eq(sourcePages.url, evidence.sourceUrl))

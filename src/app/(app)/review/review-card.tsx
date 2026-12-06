@@ -22,6 +22,8 @@ const CHECK_LABELS: Record<string, string> = {
   mentions_company: "Names the company",
   signature_and_stop_line: "Signed, with the stop line",
   no_invented_numbers: "No invented numbers",
+  no_relative_time: "No “recently” or “this year” (dates are written out)",
+  dates_match_sources: "Dates match the sources",
 };
 
 /** The three buttons. They are disabled while the form is being sent, so nothing is sent twice. */

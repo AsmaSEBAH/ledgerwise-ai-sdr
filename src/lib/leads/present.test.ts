@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CriterionJudgment } from "@/lib/db/schema";
-import { checkWarnings, siteName, whyNowChips } from "./present";
+import { checkWarnings, siteName, sourceDateLabel, timeWordsNote, whyNowChips } from "./present";
 
 const judgment = (criterion: string, verdict: CriterionJudgment["verdict"], evidenceIds: number[] = [1]): CriterionJudgment => ({
   criterion,
@@ -50,5 +50,50 @@ describe("siteName", () => {
   });
   it("returns the text as is when it is not a URL", () => {
     expect(siteName("not a url")).toBe("not a url");
+  });
+});
+
+describe("sourceDateLabel: every fact shows how old its source is", () => {
+  it("shows the date the source gave", () => {
+    expect(sourceDateLabel({ publishedAt: new Date("2025-03-12T00:00:00Z"), fetchedAt: new Date("2026-12-06T10:00:00Z") })).toEqual({
+      text: "published Mar 12, 2025",
+      dated: true,
+    });
+  });
+
+  it("does not move a date to the day before because of the New York time zone", () => {
+    expect(sourceDateLabel({ publishedAt: new Date("2025-03-01T00:00:00Z"), fetchedAt: null }).text).toBe("published Mar 1, 2025");
+  });
+
+  it("says so, and when we read the page, when the page shows no date", () => {
+    expect(sourceDateLabel({ publishedAt: null, fetchedAt: new Date("2026-12-06T15:00:00Z") })).toEqual({
+      text: "no date on the page · we read it on Dec 6, 2026",
+      dated: false,
+    });
+  });
+
+  it("still says something when we know nothing", () => {
+    expect(sourceDateLabel({ publishedAt: null, fetchedAt: null })).toEqual({ text: "source date unknown", dated: false });
+  });
+
+  it("says when the automatic store check was made", () => {
+    expect(sourceDateLabel({ publishedAt: null, fetchedAt: new Date("2026-12-06T15:00:00Z") }, true)).toEqual({ text: "checked Dec 6, 2026", dated: true });
+  });
+});
+
+describe("timeWordsNote", () => {
+  const fact = { fact: "Little Spoon plans to sell 50 products in Target.", quote: "plans to sell 50 products in Target stores by the end of this year" };
+
+  it("warns that a time word means the date of the source", () => {
+    expect(timeWordsNote(fact, true)).toContain("“this year”");
+    expect(timeWordsNote(fact, true)).toContain("not today");
+  });
+
+  it("warns that the year could be any year when the page has no date", () => {
+    expect(timeWordsNote(fact, false)).toContain("no date");
+  });
+
+  it("says nothing about a fact without time words", () => {
+    expect(timeWordsNote({ fact: "They sell candles.", quote: "Hand-poured candles since 2019." }, true)).toBeNull();
   });
 });

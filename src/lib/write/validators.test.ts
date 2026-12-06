@@ -203,3 +203,66 @@ describe("validateFirstEmail", () => {
     expect(byName(edited, "no_invented_numbers")).toBeUndefined();
   });
 });
+
+describe("validateFirstEmail: dates", () => {
+  // Fact 11 comes from an article dated March 2025 (the date is part of the text the draft is checked against).
+  const dated: DraftContext = {
+    ...context,
+    evidenceText: new Map([
+      [10, "Hearth Candles is hiring a Finance Manager."],
+      [11, "Hearth Candles plans 50 products in Target stores. Source date: March 2025."],
+      [12, "Hearth Candles is based in Columbus, Ohio."],
+    ]),
+  };
+  const withText = (text: string): DraftToCheck => ({
+    subject: "Hearth Candles and Target",
+    body: `Hi Jane,\n\n${text}\n\n${SIGNATURE}\n\n${STOP_LINE}`,
+    evidenceIds: [11],
+  });
+
+  it("accepts a dated statement whose date is the source date", () => {
+    const text = "In March 2025, Hearth Candles said it plans 50 products in Target stores. Would a 30-minute call make sense?";
+    const results = validateFirstEmail(withText(text), { ...dated, modelText: text });
+    expect(results.filter((r) => !r.passed)).toEqual([]);
+  });
+
+  it("refuses a word that depends on today's date, with the Little Spoon sentence as the model case", () => {
+    const text = "Hearth Candles plans 50 products in Target stores by the end of this year. Would a 30-minute call make sense?";
+    const result = byName(validateFirstEmail(withText(text), { ...dated, modelText: text }), "no_relative_time");
+    expect(result?.passed).toBe(false);
+    expect(result?.detail).toContain("this year");
+  });
+
+  it("refuses 'recently' in the subject too", () => {
+    const draft = { ...withText("In March 2025, Hearth Candles planned a Target launch. Would a 30-minute call make sense?"), subject: "Hearth Candles recently in Target" };
+    expect(byName(validateFirstEmail(draft, dated), "no_relative_time")?.passed).toBe(false);
+  });
+
+  it("still refuses it when a date stands next to the word", () => {
+    const text = "In March 2025, Hearth Candles planned 50 products in Target stores by the end of this year.";
+    expect(byName(validateFirstEmail(withText(text), { ...dated, modelText: text }), "no_relative_time")?.passed).toBe(false);
+  });
+
+  it("does not count the fixed stop line, which says 'just reply'", () => {
+    expect(byName(validateFirstEmail(good(), context), "no_relative_time")?.passed).toBe(true);
+  });
+
+  it("also applies to a text a person edited (no numbers check there, but the rule stays)", () => {
+    const text = "Congratulations, Hearth Candles is now in Target. Would a 30-minute call make sense?";
+    const results = validateFirstEmail(withText(text), { ...dated, checkNumbers: false });
+    expect(byName(results, "no_relative_time")?.passed).toBe(false);
+    expect(byName(results, "dates_match_sources")).toBeUndefined();
+  });
+
+  it("refuses a month and year that no cited fact shows", () => {
+    const text = "In June 2025, Hearth Candles said it plans 50 products in Target stores. Would a 30-minute call make sense?";
+    const result = byName(validateFirstEmail(withText(text), { ...dated, modelText: text }), "dates_match_sources");
+    expect(result?.passed).toBe(false);
+    expect(result?.detail).toContain("June 2025");
+  });
+
+  it("refuses a month without a year", () => {
+    const text = "In March, Hearth Candles said it plans 50 products in Target stores. Would a 30-minute call make sense?";
+    expect(byName(validateFirstEmail(withText(text), { ...dated, modelText: text }), "no_relative_time")?.passed).toBe(false);
+  });
+});

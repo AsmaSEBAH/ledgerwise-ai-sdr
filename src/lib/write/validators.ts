@@ -2,6 +2,7 @@
 // sent. Pure functions: no database, no model. This is where the Ledgerwise rules are enforced in
 // code, whatever the prompt said.
 import type { CheckResult } from "@/lib/db/schema";
+import { datesMatchSourcesCheck, relativeTimeCheck } from "./dates";
 
 // ---------- Rule: never quote a price ----------
 
@@ -106,6 +107,9 @@ export function validateFirstEmail(draft: DraftToCheck, context: DraftContext): 
   const all = `${draft.subject}\n${draft.body}`;
 
   results.push(noPriceCheck(all));
+  // Words that depend on today's date ("this year", "recently") can become false: dated or left out.
+  // This also applies to a text a person edited: the rule protects the prospect and Ledgerwise alike.
+  results.push(relativeTimeCheck(all, [STOP_LINE, SIGNATURE]));
 
   const allowed = new Set(context.verifiedEvidenceIds);
   const cited = [...new Set(draft.evidenceIds)];
@@ -163,6 +167,13 @@ export function validateFirstEmail(draft: DraftToCheck, context: DraftContext): 
       invented.length > 0
         ? { check: "no_invented_numbers", passed: false, detail: `It uses ${invented.map((v) => `"${v}"`).join(", ")}, which none of the cited facts say.` }
         : { check: "no_invented_numbers", passed: true },
+    );
+    // A month and year the model wrote must be one the cited sources show, like any other number.
+    results.push(
+      datesMatchSourcesCheck(
+        context.modelText ?? draft.body,
+        cited.map((id) => context.evidenceText.get(id) ?? ""),
+      ),
     );
   }
   return results;

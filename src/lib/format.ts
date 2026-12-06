@@ -41,3 +41,14 @@ export function formatCallTime(date: Date): string {
   const parts = Object.fromEntries(NEW_YORK_CALL.formatToParts(date).map((part) => [part.type, part.value]));
   return `${parts.weekday}, ${parts.month} ${parts.day} at ${parts.hour}:${parts.minute} ${parts.dayPeriod} ET`;
 }
+
+const UTC_DAY = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" });
+
+/**
+ * "Mar 1, 2025" for the date a SOURCE gave (an article's date). UTC on purpose: "2025-03-01" is a
+ * calendar date, and showing it in New York time would turn it into "Feb 28". Use formatDay for the
+ * moment something happened in our own system.
+ */
+export function formatSourceDay(date: Date): string {
+  return UTC_DAY.format(date);
+}

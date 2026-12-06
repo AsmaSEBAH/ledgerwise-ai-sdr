@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatCallTime, formatDay, formatNewYork } from "./format";
+import { formatCallTime, formatDay, formatNewYork, formatSourceDay } from "./format";
 
 describe("formatNewYork", () => {
   it("shows UTC times in New York time with the zone label (winter: EST, UTC-5)", () => {
@@ -28,5 +28,13 @@ describe("formatCallTime", () => {
 
   it("uses the New York date, not the UTC date", () => {
     expect(formatCallTime(new Date("2026-12-09T01:30:00Z"))).toBe("Tuesday, Dec 8 at 8:30 PM ET");
+  });
+});
+
+describe("formatSourceDay", () => {
+  it("shows the calendar date a source gave, not the New York date", () => {
+    // Midnight UTC on March 1 is still February 28 in New York: a source's date must not move.
+    expect(formatSourceDay(new Date("2025-03-01T00:00:00Z"))).toBe("Mar 1, 2025");
+    expect(formatDay(new Date("2025-03-01T00:00:00Z"))).toBe("Feb 28, 2025");
   });
 });

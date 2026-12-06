@@ -13,6 +13,7 @@ import { readyForOutreach } from "@/lib/leads/definitions";
 import { isQualified } from "@/lib/qualify/score";
 import { rolePriority } from "@/lib/research/people";
 import { firstNameOf } from "./compose";
+import { evidenceTextOf } from "./dates";
 import { buildDraftPrompt, DRAFT_INSTRUCTIONS, selectEvidence, type EvidenceForPrompt } from "./prompt";
 import { produceDraft } from "./produce";
 import { specificEvidenceIds, whyNowEvidenceIds } from "./specific";
@@ -132,7 +133,7 @@ export async function draftFirstEmail(companyId: number, options: { force?: bool
       // The model sees `selected`, but any verified fact of this company is a valid citation.
       verifiedEvidenceIds: evidenceRows.map((row) => row.id),
       specificEvidenceIds: specificIds,
-      evidenceText: new Map(evidenceRows.map((row) => [row.id, `${row.fact} ${row.quote}`])),
+      evidenceText: new Map(evidenceRows.map((row) => [row.id, evidenceTextOf(row)])),
     },
     write: (problems) =>
       generateStructured({

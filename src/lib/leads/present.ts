@@ -2,6 +2,8 @@
 import type { CriterionJudgment } from "@/lib/db/schema";
 import { CRITERIA, TIER_LABELS, WHY_NOW_PHRASES, type CriterionKey } from "@/lib/qualify/rubric";
 import type { Tier } from "@/lib/qualify/score";
+import { formatDay, formatSourceDay } from "@/lib/format";
+import { findRelativeTime } from "@/lib/write/dates";
 
 export const TIER_STYLES: Record<Tier, string> = {
   strong: "border-emerald-200 bg-emerald-50 text-emerald-800",
@@ -75,4 +77,30 @@ export function siteName(url: string): string {
   } catch {
     return url;
   }
+}
+
+// ---------- When a fact's source was written ----------
+
+/**
+ * The date line under every fact. A fact is only as current as its source, so the date is always
+ * shown: the date the source gave, or (when the page shows none) when we read it, said plainly.
+ */
+export function sourceDateLabel(item: { publishedAt: Date | null; fetchedAt: Date | null }, automatic = false): { text: string; dated: boolean } {
+  if (automatic && item.fetchedAt) return { text: `checked ${formatDay(item.fetchedAt)}`, dated: true };
+  if (item.publishedAt) return { text: `published ${formatSourceDay(item.publishedAt)}`, dated: true };
+  if (item.fetchedAt) return { text: `no date on the page · we read it on ${formatDay(item.fetchedAt)}`, dated: false };
+  return { text: "source date unknown", dated: false };
+}
+
+/**
+ * A short warning when the fact or its quote uses words that depend on today's date ("this year").
+ * Such words mean the date of the source, not today, so a person must not repeat them.
+ */
+export function timeWordsNote(item: { fact: string; quote: string }, dated: boolean): string | null {
+  const words = findRelativeTime(`${item.fact} ${item.quote}`).filter((word) => !word.endsWith("(no year)"));
+  if (words.length === 0) return null;
+  const list = words.slice(0, 3).map((word) => `“${word}”`).join(", ");
+  return dated
+    ? `${list} here means the date of the source, not today. Do not repeat it without the date.`
+    : `${list} here could mean any year: the page shows no date. Do not repeat it.`;
 }

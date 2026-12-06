@@ -92,3 +92,36 @@ describe("buildDraftPrompt", () => {
     expect(prompt).toContain("Fix them: It mentions a price.");
   });
 });
+
+describe("dates in the prompt", () => {
+  const base = {
+    companyName: "Hearth Candles",
+    domain: "hearthcandles.com",
+    contact: null,
+    whyNowIds: [] as number[],
+    knowledgeBase: "- K1. Ledgerwise is a US bookkeeping firm.",
+    today: "2026-12-06",
+    problemsToFix: null,
+  };
+
+  it("shows each fact's date as month and year, in words the model can copy", () => {
+    const prompt = buildDraftPrompt({ ...base, evidence: [item(10, "products", { publishedAt: new Date("2025-03-12T00:00:00Z") })] });
+    expect(prompt).toContain("Source date: March 2025");
+  });
+
+  it("says plainly when a fact has no date", () => {
+    const prompt = buildDraftPrompt({ ...base, evidence: [item(10, "products")] });
+    expect(prompt).toContain("Source date: unknown");
+  });
+
+  it("forbids words that depend on today's date and asks for dated statements or nothing", () => {
+    expect(DRAFT_INSTRUCTIONS).toContain("NEVER use a word that depends on today's date");
+    expect(DRAFT_INSTRUCTIONS).toContain('"this year"');
+    expect(DRAFT_INSTRUCTIONS).toContain("In March 2025");
+    expect(DRAFT_INSTRUCTIONS).toContain("leave that claim out");
+  });
+
+  it("no longer lets the model call an event recent", () => {
+    expect(DRAFT_INSTRUCTIONS).not.toContain("Do not describe an event as recent");
+  });
+});

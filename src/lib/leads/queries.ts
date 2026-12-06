@@ -129,7 +129,10 @@ export type EvidenceItem = {
   quote: string;
   sourceUrl: string;
   sourceTitle: string | null;
+  /** The date the source gave (an article's date). Null when the page shows none. */
   publishedAt: Date | null;
+  /** When we read the page: the fallback date to show when the page has none. */
+  fetchedAt: Date | null;
 };
 
 export type LeadDetail = {
@@ -179,6 +182,7 @@ export async function getLead(id: number): Promise<LeadDetail | null> {
       sourceUrl: evidence.sourceUrl,
       sourceTitle: evidence.sourceTitle,
       publishedAt: sourcePages.publishedAt,
+      fetchedAt: sourcePages.fetchedAt,
     })
     .from(evidence)
     .leftJoin(sourcePages, eq(sourcePages.url, evidence.sourceUrl))

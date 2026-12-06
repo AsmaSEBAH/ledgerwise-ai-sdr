@@ -90,3 +90,48 @@ describe("produceDraft", () => {
     expect(result.checks.find((check) => check.check === "evidence")?.passed).toBe(false);
   });
 });
+
+describe("produceDraft: dates", () => {
+  const relative: ModelDraft = { ...clean, body: "Hearth Candles recently hired a Finance Manager. Would a 30-minute call make sense?" };
+
+  it("regenerates ONCE when the draft says 'recently', and tells the model to write the date or leave it out", async () => {
+    const writer = fakeWriter(relative, clean);
+    const result = await produceDraft({ write: writer.write, firstName: null, context });
+    expect(result.ok).toBe(true);
+    expect(result.attempts).toBe(2);
+    expect(writer.problemsSeen[1]).toContain("recently");
+    expect(writer.problemsSeen[1]).toContain("exact date");
+    expect(result.body).not.toContain("recently");
+  });
+
+  it("sends it to a person when the second draft still uses a word that depends on today's date", async () => {
+    const writer = fakeWriter(relative, relative);
+    const result = await produceDraft({ write: writer.write, firstName: null, context });
+    expect(writer.calls).toBe(2);
+    expect(result.ok).toBe(false);
+    expect(result.checks.find((check) => check.check === "no_relative_time")?.passed).toBe(false);
+  });
+
+  it("accepts a dated statement when the source date is part of the evidence text", async () => {
+    const dated = {
+      ...context,
+      evidenceText: new Map([
+        [10, "Hearth Candles is hiring a Finance Manager. Source date: November 2026."],
+        [12, "Hearth Candles is based in Columbus, Ohio."],
+      ]),
+    };
+    const writer = fakeWriter({ ...clean, body: "In November 2026, a job post for a Finance Manager appeared on the Hearth Candles site. Would a 30-minute call make sense?" });
+    const result = await produceDraft({ write: writer.write, firstName: null, context: dated });
+    expect(result.ok).toBe(true);
+    expect(result.attempts).toBe(1);
+  });
+
+  it("refuses a date the source does not show, even though the year is in the evidence", async () => {
+    const dated = { ...context, evidenceText: new Map([[10, "Hearth Candles is hiring a Finance Manager. Source date: November 2026."], [12, "Based in Ohio."]]) };
+    const wrong: ModelDraft = { ...clean, body: "In March 2026, a job post for a Finance Manager appeared on the Hearth Candles site. Would a 30-minute call make sense?" };
+    const writer = fakeWriter(wrong, wrong);
+    const result = await produceDraft({ write: writer.write, firstName: null, context: dated });
+    expect(result.ok).toBe(false);
+    expect(result.checks.find((check) => check.check === "dates_match_sources")?.passed).toBe(false);
+  });
+});

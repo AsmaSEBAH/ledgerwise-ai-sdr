@@ -1,5 +1,6 @@
 // What the model is asked when it writes a first email. Pure: it only builds text.
 import { untrustedBlock } from "@/lib/ai/untrusted";
+import { sourceDateText } from "./dates";
 
 export type EvidenceForPrompt = {
   id: number;
@@ -50,15 +51,20 @@ How to write it (the "body" field):
 - Never write a price, a money amount, "per month", "cost", "affordable", a discount or a comparison with another provider. Do not mention revenue figures or team sizes.
 - Do not use any number that is not in the facts you cite (the "30-minute" call is fine).
 - Do not promise results or savings. Do not mention clients, references or other companies.
-- Do not describe an event as recent unless the fact is marked why_now="yes" and its date supports it (today's date is given).
-- If a fact is a hiring post, say you saw they are hiring; do not say anything about the person hired.
+- If a fact is a hiring post, say that you saw a job post for that role and where (the site), with its Source date; do not say they are hiring now, and say nothing about the person hired.
+
+Dates. A fact that was true when its page was written can be false today, so:
+- NEVER use a word that depends on today's date: "this year", "next month", "last year", "recently", "now", "currently", "soon", "upcoming", "latest", "today", "ago", "by the end of the year" and the like. This also holds when the quote uses such a word: do not copy it.
+- To say when something happened or was planned, use the date on the fact's "Source date" line, as month and year: "In March 2025, <the source> reported that ...", "As of March 2025, ...". Write the month and year exactly as given. Never invent or change a date.
+- If a quote says "this year" or "next month", you may restate it only as a dated statement, using the year of the Source date ("In March 2025, they planned to ... by the end of 2025"). If the Source date is unknown or the year is not clear, leave that claim out.
+- If a fact's Source date is "unknown", do not say when it happened and never call it current or new. Say only what the page says, without a time ("Your site lists ..."), or use another fact.
 
 subject: 3 to 8 words, specific to the company, no clickbait, no price.`;
 
 /** Said to the model when the qualification confirmed no reason to write now (hiring, funding, new channel). */
 export const NO_WHY_NOW = `Reason to write now: NONE. No recent event is confirmed for this company, so do NOT suggest that anything happened recently: no "recently", "just", "congratulations", "I noticed you started", and nothing about news, hiring, funding or growth. Build the email on ONE specific fact about what the company sells or where it sells (a fact whose category is products or sales_channels), in your own words. Then connect it to what Ledgerwise does, using only the knowledge base.`;
 
-export const HAS_WHY_NOW = `Reason to write now: the facts marked why_now="yes" are confirmed. Use one of them as your reason for writing.`;
+export const HAS_WHY_NOW = `Reason to write now: the facts marked why_now="yes" are confirmed. Use one of them as your reason for writing, and give its date as month and year (see the rules on dates).`;
 
 export function buildDraftPrompt(args: {
   companyName: string;
@@ -77,7 +83,7 @@ export function buildDraftPrompt(args: {
     if (whyNow.has(item.id)) attributes.why_now = "yes";
     if (item.publishedAt) attributes.published = item.publishedAt.toISOString().slice(0, 10);
     const quote = item.quote.length > MAX_QUOTE_CHARS ? `${item.quote.slice(0, MAX_QUOTE_CHARS)}…` : item.quote;
-    return untrustedBlock(attributes, `Fact: ${item.fact}\nExact words from the page: "${quote}"`);
+    return untrustedBlock(attributes, `Fact: ${item.fact}\nSource date: ${sourceDateText(item.publishedAt)}\nExact words from the page: "${quote}"`);
   });
 
   const parts = [
