@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { afterWhat, cancelledReason, closedReason, notAFitWhy } from "./not-a-fit";
 
-const criterion = (name: string, verdict: "yes" | "no" | "unknown") => ({ criterion: name, verdict });
+const criterion = (name: string, verdict: "yes" | "no" | "unknown", reason = "Reason.") => ({ criterion: name, verdict, reason });
 
 describe("notAFitWhy", () => {
   it("says too big when the size check failed", () => {
     expect(notAFitWhy([criterion("us_based", "yes"), criterion("size_fits", "no")])).toBe("too big");
+  });
+
+  it("says too small when the size answer starts with the too-small wording", () => {
+    const small = criterion("size_fits", "no", "Too small for Ledgerwise: about 2 employees (estimate from linkedin.com).");
+    expect(notAFitWhy([criterion("us_based", "yes"), small])).toBe("too small");
+    expect(afterWhat([small])).toBe("the size check");
   });
 
   it("names every failed requirement", () => {

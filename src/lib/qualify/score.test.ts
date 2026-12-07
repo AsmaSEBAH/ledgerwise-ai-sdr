@@ -324,6 +324,19 @@ describe("size (decided by code)", () => {
     expect(result.summary).toBe(`Not a fit: does not appear to be based in the US and too big for Ledgerwise, ${TOO_BIG}.`);
   });
 
+  it("a company that is clearly too small is Not a fit too, and the summary says why", () => {
+    const TOO_SMALL = "about $342,220 in yearly revenue (estimate from prospeo.io)";
+    const result = computeQualification({
+      ...input({ ...GATES_YES, sells_direct_online: "yes", amazon_or_wholesale: "yes", new_channel: "yes", size_fits: "no" }, { contact: CONTACT }),
+      size: { verdict: "no", reason: `Too small for Ledgerwise: ${TOO_SMALL}.`, evidenceIds: [10], tooBigBecause: null, tooSmallBecause: TOO_SMALL },
+    });
+    expect(result.tier).toBe("not_a_fit");
+    expect(isQualified(result.tier)).toBe(false);
+    expect(result.needsReview).toBe(false);
+    expect(result.summary).toBe(`Not a fit: too small for Ledgerwise, ${TOO_SMALL}.`);
+    expect(result.criteria.find((item) => item.criterion === "size_fits")).toMatchObject({ verdict: "no", points: 0, evidenceIds: [10] });
+  });
+
   it("an unknown size earns 10 points and raises no warning", () => {
     const result = computeQualification(input({ ...GATES_YES, sells_direct_online: "yes", hiring_finance_ops: "yes" }, { contact: CONTACT }));
     expect(pointsOf(result, "size_fits")).toBe(10);

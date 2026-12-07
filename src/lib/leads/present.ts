@@ -82,7 +82,8 @@ export function sizeWarningText(companyName: string): string {
   const revenue = SIZE_LIMITS.tooBigRevenueUsd / 1_000_000;
   return (
     `Size not confirmed: the assistant found no employee count or revenue for ${companyName}. ` +
-    `Before you approve, check that it is not too big for Ledgerwise (more than ${people} people or $${revenue} million a year means Not a fit).`
+    `Before you approve, check that it is not too big for Ledgerwise (more than ${people} people or $${revenue} million a year means Not a fit) ` +
+    `and not too small (fewer than ${SIZE_LIMITS.tooSmallEmployees} people or under $${SIZE_LIMITS.tooSmallRevenueUsd / 1000},000 a year).`
   );
 }
 

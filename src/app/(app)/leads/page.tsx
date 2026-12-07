@@ -19,7 +19,7 @@ const EMPTY_BODY: Record<LeadTab, string> = {
   ready: "Companies rated Strong fit or Good fit, with a named decision maker to write to, will appear here. If their location or online store is not confirmed yet, they carry a \"Check\" badge.",
   lower: "Companies that match the profile but are not ready for outreach (a lower score, or no decision maker named yet) will appear here.",
   review: "Companies that match the profile but whose location or online store could not be confirmed are listed here, so a person can check them.",
-  not_a_fit: "Companies that are too big, outside the US, not selling online or a very low score will appear here, with the reason.",
+  not_a_fit: "Companies that are too big or too small, outside the US, not selling online or a very low score will appear here, with the reason.",
   all: "Researched companies will appear here with their fit score, the reasons for that score and a link to every source.",
 };
 

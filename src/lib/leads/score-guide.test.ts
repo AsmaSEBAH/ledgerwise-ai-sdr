@@ -34,7 +34,7 @@ describe("scoreGuide", () => {
   });
 
   it("names the three requirements, and the four tiers in order with their thresholds", () => {
-    expect(guide.requirements.map((item) => item.label)).toEqual(["Based in the US", "Sells online", "Not too big"]);
+    expect(guide.requirements.map((item) => item.label)).toEqual(["Based in the US", "Sells online", "Not too big", "Not too small"]);
     expect(guide.tiers.map((tier) => tier.label)).toEqual(["Strong fit", "Good fit", "Weak fit", "Not a fit"]);
     expect(guide.tiers.map((tier) => tier.range)).toEqual(["70 or more", "50 to 69", "30 to 49", "under 30, or a failed requirement"]);
   });

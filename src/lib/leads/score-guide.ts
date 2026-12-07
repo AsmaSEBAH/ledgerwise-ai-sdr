@@ -33,6 +33,10 @@ export function scoreGuide(): ScoreGuide {
         label: "Not too big",
         text: `More than ${size.tooBigEmployees} people, more than ${million(size.tooBigRevenueUsd)} a year, publicly traded or owned by a large group means Not a fit: it already has a finance team.`,
       },
+      {
+        label: "Not too small",
+        text: `Fewer than ${size.tooSmallEmployees} people, or under $${size.tooSmallRevenueUsd / 1000},000 a year, means Not a fit: there is too little to keep books for.`,
+      },
     ],
     basics: [
       row("sells_direct_online", "Sells directly to customers online", "Its own online store, not only through other sellers."),

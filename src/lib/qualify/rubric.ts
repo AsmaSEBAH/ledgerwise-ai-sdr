@@ -41,13 +41,16 @@ export const CRITERIA_ORDER: CriterionKey[] = [
  * Company size, decided by code from verified size facts (src/lib/qualify/size.ts).
  * Ledgerwise's customers have about 5 to 50 employees or $1M to $10M in yearly revenue.
  * "Too big" uses wide margins (100 people, $20M) because most numbers are third-party estimates,
- * which are rough: only a company CLEARLY outside the range is rejected.
+ * which are rough: only a company CLEARLY outside the range is rejected. The same goes for "too small"
+ * (Asma's decision): under about $500K a year, or fewer than 3 people, is Not a fit.
  */
 export const SIZE_LIMITS = {
   fitEmployees: { min: 5, max: 50 },
   fitRevenueUsd: { min: 1_000_000, max: 10_000_000 },
   tooBigEmployees: 100, // more than this many people: Not a fit
   tooBigRevenueUsd: 20_000_000, // more than this yearly revenue: Not a fit
+  tooSmallEmployees: 3, // fewer than this many people: Not a fit
+  tooSmallRevenueUsd: 500_000, // less than this yearly revenue: Not a fit
 } as const;
 
 export type CriterionRule = {
@@ -89,7 +92,8 @@ export const CRITERIA: Record<CriterionKey, CriterionRule> = {
     // Not asked to the model: code compares the numbers of verified size facts with SIZE_LIMITS.
     question:
       "About 5 to 50 employees or $1 million to $10 million in yearly revenue. Clearly bigger (more than about 100 people, " +
-      "more than about $20 million, publicly traded, or owned by a large group) means Not a fit.",
+      "more than about $20 million, publicly traded, or owned by a large group) or clearly smaller (fewer than 3 people " +
+      "or under about $500 thousand) means Not a fit.",
     points: 25,
     unknownPoints: 10, // size is often not public: do not punish a lead for that, but do not reward it fully
   },

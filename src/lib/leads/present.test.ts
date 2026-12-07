@@ -62,7 +62,8 @@ describe("sizeWarningText", () => {
   it("names the company and says what to check, with the real limits", () => {
     expect(sizeWarningText("Kosterina")).toBe(
       "Size not confirmed: the assistant found no employee count or revenue for Kosterina. " +
-        "Before you approve, check that it is not too big for Ledgerwise (more than 100 people or $20 million a year means Not a fit).",
+        "Before you approve, check that it is not too big for Ledgerwise (more than 100 people or $20 million a year means Not a fit) " +
+        "and not too small (fewer than 3 people or under $500,000 a year).",
     );
   });
 });

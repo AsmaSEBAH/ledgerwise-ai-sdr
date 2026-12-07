@@ -38,7 +38,7 @@ export type ScoreInput = {
   /** The verified evidence row written by the code-run Shopify check, if the check passed. */
   shopifyEvidenceId: number | null;
   /** Company size, decided by code from verified size facts (size.ts). */
-  size: Pick<SizeDecision, "verdict" | "reason" | "evidenceIds" | "tooBigBecause">;
+  size: Pick<SizeDecision, "verdict" | "reason" | "evidenceIds" | "tooBigBecause"> & { tooSmallBecause?: string | null };
 };
 
 export type QualificationResult = {
@@ -102,14 +102,24 @@ export function tierForScore(score: number): Tier {
   return "not_a_fit";
 }
 
-function summarize(tier: Tier, score: number, criteria: CriterionJudgment[], needsReview: boolean, tooBigBecause: string | null): string {
+function summarize(
+  tier: Tier,
+  score: number,
+  criteria: CriterionJudgment[],
+  needsReview: boolean,
+  tooBigBecause: string | null,
+  tooSmallBecause: string | null,
+): string {
   const byKey = new Map(criteria.map((item) => [item.criterion, item]));
-  const tooBig = byKey.get("size_fits")?.verdict === "no" && tooBigBecause !== null;
-  if (tier === "not_a_fit" && (tooBig || GATES.some((gate) => byKey.get(gate)?.verdict === "no"))) {
+  const sizeFailed = byKey.get("size_fits")?.verdict === "no";
+  const tooBig = sizeFailed && tooBigBecause !== null;
+  const tooSmall = sizeFailed && tooSmallBecause !== null;
+  if (tier === "not_a_fit" && (tooBig || tooSmall || GATES.some((gate) => byKey.get(gate)?.verdict === "no"))) {
     const reasons: string[] = GATES.filter((gate) => byKey.get(gate)?.verdict === "no").map((gate) =>
       gate === "us_based" ? "does not appear to be based in the US" : "does not appear to sell online",
     );
     if (tooBig) reasons.push(`too big for Ledgerwise, ${tooBigBecause}`);
+    if (tooSmall) reasons.push(`too small for Ledgerwise, ${tooSmallBecause}`);
     return `${TIER_LABELS.not_a_fit}: ${reasons.join(" and ")}.`;
   }
   const signals = Object.entries(WHY_NOW_PHRASES)
@@ -161,7 +171,8 @@ export function computeQualification(input: ScoreInput): QualificationResult {
 
   const score = Math.min(sumPoints(criteria).total, 100);
   const verdictOf = (key: GateKey | "size_fits") => criteria.find((item) => item.criterion === key)?.verdict;
-  // A company that is clearly too big fails like a gate: it already has a finance team.
+  // A company that is clearly too big fails like a gate: it already has a finance team. One that is
+  // clearly too small fails the same way: too little to keep books for.
   const failedGate = GATES.some((gate) => verdictOf(gate) === "no") || verdictOf("size_fits") === "no";
   const unknownGate = GATES.some((gate) => verdictOf(gate) === "unknown");
 
@@ -170,7 +181,7 @@ export function computeQualification(input: ScoreInput): QualificationResult {
   // rejected and whose score is high enough to matter.
   const needsReview = unknownGate && tier !== "not_a_fit";
 
-  return { score, tier, needsReview, criteria, summary: summarize(tier, score, criteria, needsReview, input.size.tooBigBecause) };
+  return { score, tier, needsReview, criteria, summary: summarize(tier, score, criteria, needsReview, input.size.tooBigBecause, input.size.tooSmallBecause ?? null) };
 }
 
 /**

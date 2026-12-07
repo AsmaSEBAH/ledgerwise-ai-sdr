@@ -14,7 +14,13 @@ export type SizeDecision = {
   evidenceIds: number[];
   /** For the summary of a company that is too big, e.g. "about 1,000 employees (estimate from zippia.com)". */
   tooBigBecause: string | null;
+  /** The same for a company that is too small, e.g. "about 2 employees (estimate from linkedin.com)". */
+  tooSmallBecause: string | null;
 };
+
+/** How the size reason starts. notAFitWhy() reads it to tell "too big" from "too small". */
+export const TOO_BIG_REASON = "Too big for Ledgerwise";
+export const TOO_SMALL_REASON = "Too small for Ledgerwise";
 
 function formatUsd(value: number): string {
   if (value >= 1e9) return `$${Number((value / 1e9).toFixed(1))} billion`;
@@ -75,6 +81,17 @@ export function isTooBig(fact: Pick<SizeDetail, "kind" | "value">): boolean {
   return fact.kind === "employees" ? fact.value > SIZE_LIMITS.tooBigEmployees : fact.value > SIZE_LIMITS.tooBigRevenueUsd;
 }
 
+/**
+ * Clearly too small: fewer than 3 people, or under $500K a year. A range counts by its upper end
+ * ("1-10 employees" is not too small, "$100K-$400K" is), and "$500K+" never is.
+ */
+export function isTooSmall(fact: Pick<SizeDetail, "kind" | "value" | "high" | "orMore">): boolean {
+  if (fact.kind !== "employees" && fact.kind !== "revenue") return false;
+  if (fact.value === null || fact.orMore) return false;
+  const top = fact.high ?? fact.value;
+  return fact.kind === "employees" ? top < SIZE_LIMITS.tooSmallEmployees : top < SIZE_LIMITS.tooSmallRevenueUsd;
+}
+
 function fitsRange(fact: Pick<SizeDetail, "kind" | "value">): boolean {
   if (fact.value === null) return false;
   const range = fact.kind === "employees" ? SIZE_LIMITS.fitEmployees : fact.kind === "revenue" ? SIZE_LIMITS.fitRevenueUsd : null;
@@ -83,6 +100,9 @@ function fitsRange(fact: Pick<SizeDetail, "kind" | "value">): boolean {
 
 /**
  * - Any verified fact that shows the company is clearly too big wins: "no" (a failed gate: Not a fit).
+ * - Then any verified fact that shows it is clearly too small (under 3 people or $500K): also "no".
+ *   Like "too big", it wins over a fact that fits: data sites disagree, and Asma's rule is to reject
+ *   a company that a verified estimate puts clearly outside the range.
  * - Otherwise a fact inside 5-50 people or $1M-$10M: "yes".
  * - Otherwise (no size facts, or numbers between the range and the limits): "unknown".
  */
@@ -91,9 +111,21 @@ export function decideSize(facts: SizeFact[]): SizeDecision {
   if (tooBig.length > 0) {
     return {
       verdict: "no",
-      reason: `Too big for Ledgerwise: ${tooBig.slice(0, 2).map(described).join("; ")}.`,
+      reason: `${TOO_BIG_REASON}: ${tooBig.slice(0, 2).map(described).join("; ")}.`,
       evidenceIds: tooBig.map((fact) => fact.evidenceId),
       tooBigBecause: described(tooBig[0]),
+      tooSmallBecause: null,
+    };
+  }
+
+  const tooSmall = facts.filter(isTooSmall);
+  if (tooSmall.length > 0) {
+    return {
+      verdict: "no",
+      reason: `${TOO_SMALL_REASON}: ${tooSmall.slice(0, 2).map(described).join("; ")}.`,
+      evidenceIds: tooSmall.map((fact) => fact.evidenceId),
+      tooBigBecause: null,
+      tooSmallBecause: described(tooSmall[0]),
     };
   }
 
@@ -104,6 +136,7 @@ export function decideSize(facts: SizeFact[]): SizeDecision {
       reason: `${capitalize(described(fits[0]))}: inside Ledgerwise's usual range (5 to 50 people, or $1 to $10 million a year).`,
       evidenceIds: fits.map((fact) => fact.evidenceId),
       tooBigBecause: null,
+      tooSmallBecause: null,
     };
   }
 
@@ -113,6 +146,7 @@ export function decideSize(facts: SizeFact[]): SizeDecision {
       reason: `${capitalize(described(facts[0]))}: not clearly inside or outside Ledgerwise's usual range, so it counts as not confirmed.`,
       evidenceIds: facts.map((fact) => fact.evidenceId),
       tooBigBecause: null,
+      tooSmallBecause: null,
     };
   }
 
@@ -121,5 +155,6 @@ export function decideSize(facts: SizeFact[]): SizeDecision {
     reason: "No employee count or revenue was found, so the size counts as not confirmed.",
     evidenceIds: [],
     tooBigBecause: null,
+    tooSmallBecause: null,
   };
 }

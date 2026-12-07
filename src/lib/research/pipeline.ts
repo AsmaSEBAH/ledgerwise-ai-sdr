@@ -60,7 +60,7 @@ export type CompanyReport = {
   tier?: keyof typeof TIER_LABELS;
   score?: number;
   needsReview?: boolean;
-  /** The size verdict code reached ("yes" = fits, "no" = too big) and its reason. */
+  /** The size verdict code reached ("yes" = fits, "no" = too big or too small) and its reason. */
   size?: { verdict: "yes" | "no" | "unknown"; reason: string };
   verified: number;
   rejected: number;

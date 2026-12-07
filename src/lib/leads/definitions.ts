@@ -53,7 +53,7 @@ export const LEAD_TABS: { tab: LeadTab; label: string; line: string; emptyTitle:
   {
     tab: "not_a_fit",
     label: "Not a fit",
-    line: "Too big, based outside the US, not selling online, or a very low score. No email is written for them.",
+    line: "Too big or too small, based outside the US, not selling online, or a very low score. No email is written for them.",
     emptyTitle: "No companies were ruled out",
   },
   {

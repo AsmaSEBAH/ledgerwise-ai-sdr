@@ -77,7 +77,7 @@ function parseArgs(argv: string[]): Options {
 
 const log = (line: string) => console.log(line);
 
-const SIZE_LABELS = { yes: "fits", no: "TOO BIG", unknown: "unknown" } as const;
+const SIZE_LABELS = { yes: "fits", no: "TOO BIG OR TOO SMALL", unknown: "unknown" } as const;
 
 function describe(report: CompanyReport): string {
   if (report.status === "skipped") return `skipped: ${report.note}`;
@@ -255,7 +255,7 @@ async function main() {
     const dropped = rechecks.filter((r) => r.before && isQualified(r.before.tier) && !isQualified(r.after.tier));
     console.log(
       `  Size check of earlier companies: ${rechecks.length} re-qualified, ` +
-        `${rechecks.filter((r) => r.size?.verdict === "no").length} too big, ${dropped.length} no longer qualified`,
+        `${rechecks.filter((r) => r.size?.verdict === "no").length} too big or too small, ${dropped.length} no longer qualified`,
     );
   }
   if (withdrawn.length > 0) {

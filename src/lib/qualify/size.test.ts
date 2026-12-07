@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decideSize, describeSize, sizeSource, type SizeFact } from "./size";
+import { decideSize, describeSize, isTooSmall, sizeSource, type SizeFact } from "./size";
 
 const fact = (overrides: Partial<SizeFact>): SizeFact => ({
   evidenceId: 1,
@@ -59,11 +59,12 @@ describe("decideSize", () => {
     expect(decideSize([fact({ kind: "revenue", value: 20_000_001 })]).verdict).toBe("no");
   });
 
-  it("between the usual range and the limits, or very small: unknown, but the fact is still shown", () => {
+  it("between the usual range and the limits: unknown, but the fact is still shown", () => {
     const decision = decideSize([fact({ evidenceId: 3, value: 80 })]);
     expect(decision).toMatchObject({ verdict: "unknown", evidenceIds: [3] });
     expect(decision.reason).toContain("About 80 employees (estimate from zippia.com)");
-    expect(decideSize([fact({ value: 2 })]).verdict).toBe("unknown");
+    // Fewer than 3 people used to stay unknown here; it is Not a fit now (see "too small" below).
+    expect(decideSize([fact({ value: 4 })]).verdict).toBe("unknown");
   });
 
   it("a public company or one owned by a large group is too big", () => {
@@ -87,5 +88,61 @@ describe("decideSize", () => {
   it("when facts disagree, any 'too big' fact wins", () => {
     const decision = decideSize([fact({ evidenceId: 1, value: 30 }), fact({ evidenceId: 2, kind: "revenue", value: 60_000_000, estimate: false, sourceUrl: "https://brand.com/" })]);
     expect(decision).toMatchObject({ verdict: "no", evidenceIds: [2], tooBigBecause: "about $60 million in yearly revenue (from brand.com)" });
+  });
+});
+
+describe("too small (Asma: fewer than 3 people or under about $500K a year is Not a fit)", () => {
+  it("fewer than 3 people is too small; 3 is not", () => {
+    expect(isTooSmall({ kind: "employees", value: 2 })).toBe(true);
+    expect(isTooSmall({ kind: "employees", value: 1 })).toBe(true);
+    expect(isTooSmall({ kind: "employees", value: 3 })).toBe(false);
+  });
+
+  it("under $500K a year is too small; $500K is not", () => {
+    expect(isTooSmall({ kind: "revenue", value: 342_220 })).toBe(true); // the real Liquid Youth estimate
+    expect(isTooSmall({ kind: "revenue", value: 499_999 })).toBe(true);
+    expect(isTooSmall({ kind: "revenue", value: 500_000 })).toBe(false);
+  });
+
+  it("a range counts by its upper end, and 'or more' is never too small", () => {
+    expect(isTooSmall({ kind: "employees", value: 1, high: 10 })).toBe(false); // "1-10 employees"
+    expect(isTooSmall({ kind: "employees", value: 1, high: 2 })).toBe(true);
+    expect(isTooSmall({ kind: "revenue", value: 100_000, high: 400_000 })).toBe(true);
+    expect(isTooSmall({ kind: "revenue", value: 100_000, high: 900_000 })).toBe(false);
+    expect(isTooSmall({ kind: "revenue", value: 300_000, orMore: true })).toBe(false);
+  });
+
+  it("is never true for facts without a number, or about public companies and large groups", () => {
+    expect(isTooSmall({ kind: "employees", value: null })).toBe(false);
+    expect(isTooSmall({ kind: "public_company", value: null })).toBe(false);
+    expect(isTooSmall({ kind: "owned_by_large_group", value: null })).toBe(false);
+  });
+
+  it("decides 'no' with the reason and the source", () => {
+    const decision = decideSize([fact({ evidenceId: 7, kind: "revenue", value: 342_220, sourceUrl: "https://prospeo.io/c/liquid-youth-nutrition-revenue" })]);
+    expect(decision).toMatchObject({
+      verdict: "no",
+      reason: "Too small for Ledgerwise: about $342,220 in yearly revenue (estimate from prospeo.io).",
+      evidenceIds: [7],
+      tooBigBecause: null,
+      tooSmallBecause: "about $342,220 in yearly revenue (estimate from prospeo.io)",
+    });
+  });
+
+  it("a fact that fits does not save a company that another verified fact puts clearly too small", () => {
+    const decision = decideSize([fact({ evidenceId: 1, value: 7 }), fact({ evidenceId: 2, kind: "revenue", value: 342_220 })]);
+    expect(decision).toMatchObject({ verdict: "no", evidenceIds: [2] });
+  });
+
+  it("too big still wins when facts say both", () => {
+    const decision = decideSize([fact({ evidenceId: 1, value: 2 }), fact({ evidenceId: 2, kind: "revenue", value: 60_000_000 })]);
+    expect(decision.reason.startsWith("Too big for Ledgerwise")).toBe(true);
+  });
+
+  it("3 people, 4 people and 'about $500K' stay unknown or fit as before", () => {
+    expect(decideSize([fact({ value: 4 })]).verdict).toBe("unknown");
+    expect(decideSize([fact({ value: 3 })]).verdict).toBe("unknown");
+    expect(decideSize([fact({ kind: "revenue", value: 500_000 })]).verdict).toBe("unknown");
+    expect(decideSize([fact({ kind: "employees", value: 1, high: 10 })]).verdict).toBe("unknown");
   });
 });
