@@ -21,7 +21,8 @@
     "draft": "tsx --conditions=react-server scripts/draft.ts",
     "smoke": "tsx --conditions=react-server scripts/smoke.ts",
     "screenshots": "tsx --conditions=react-server scripts/screenshots.ts",
-    "eval": "tsx --conditions=react-server scripts/eval.ts"
+    "eval": "tsx --conditions=react-server scripts/eval.ts",
+    "scan:secrets": "tsx scripts/scan-secrets.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.133",
