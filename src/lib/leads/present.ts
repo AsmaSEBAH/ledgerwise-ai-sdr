@@ -101,8 +101,16 @@ export function siteName(url: string): string {
  * The date line under every fact. A fact is only as current as its source, so the date is always
  * shown: the date the source gave, or (when the page shows none) when we read it, said plainly.
  */
-export function sourceDateLabel(item: { publishedAt: Date | null; fetchedAt: Date | null }, automatic = false): { text: string; dated: boolean } {
+export function sourceDateLabel(
+  item: { publishedAt: Date | null; fetchedAt: Date | null; dateFromAddress?: boolean },
+  automatic = false,
+): { text: string; dated: boolean } {
   if (automatic && item.fetchedAt) return { text: `checked ${formatDay(item.fetchedAt)}`, dated: true };
+  // Only the month is known: never show a day the source did not give.
+  if (item.publishedAt && item.dateFromAddress) {
+    const month = item.publishedAt.toLocaleString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+    return { text: `published ${month} (month from the page address)`, dated: true };
+  }
   if (item.publishedAt) return { text: `published ${formatSourceDay(item.publishedAt)}`, dated: true };
   if (item.fetchedAt) return { text: `no date on the page · we read it on ${formatDay(item.fetchedAt)}`, dated: false };
   return { text: "source date unknown", dated: false };

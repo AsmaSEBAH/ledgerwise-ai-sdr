@@ -34,6 +34,14 @@ describe("openingProblems: every word about the company comes from a cited fact"
     expect(openingProblems("In March 2026, CharCharms closed a deal on Shark Tank, according to sharktankblog.com.", [dated], charCharms)).toEqual([]);
   });
 
+  // The real Kosterina draft: the source is dailyovation.com.
+  it("accepts the source's site name written as words, but not other words", () => {
+    const kosterina = { name: "Kosterina", domain: "kosterina.com" };
+    const fact = "Its Olive Oil Shots are available at select Whole Foods Market locations nationwide. Source date: June 2026. Source: dailyovation.com.";
+    expect(openingProblems("In June 2026, Daily Ovation reported that Kosterina Olive Oil Shots are available at select Whole Foods Market locations nationwide.", [fact], kosterina)).toEqual([]);
+    expect(openingProblems("In June 2026, Daily Ovation reported that Kosterina is growing.", [fact], kosterina)).toEqual(["growing"]);
+  });
+
   // The real Liquid Youth draft.
   it("names every word the cited fact does not support", () => {
     const problems = openingProblems("As Liquid Youth sells on Shopify, managing multi-channel expansion can get complex.", ["Liquid Youth is powered by Shopify. Powered by Shopify"], liquidYouth);
@@ -49,9 +57,9 @@ describe("openingProblems: every word about the company comes from a cited fact"
 
 describe("generalSentenceProblem", () => {
   it("accepts a sentence about brands in general", () => {
-    expect(generalSentenceProblem("For product brands, month-end usually means matching every sale, refund and payment fee to the bank.", charCharms)).toBeNull();
+    expect(generalSentenceProblem("Accessory brands usually spend month-end matching each payout to its orders.", charCharms)).toBeNull();
     const retailFact = ["Hearth Candles sells its candles through retailers such as Whole Foods."];
-    expect(generalSentenceProblem("Brands that add a retailer often find month-end gets harder.", charCharms, retailFact)).toBeNull();
+    expect(generalSentenceProblem("Candle brands with a retailer usually reconcile store payouts every month.", charCharms, retailFact)).toBeNull();
   });
   // The real Mindful Nutrition draft: its opening was about products, but the general sentence said
   // "Brands that add a retailer", which reads as "you added a retailer". No usable fact said so.

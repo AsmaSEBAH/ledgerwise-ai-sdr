@@ -12,18 +12,20 @@ import { companiesWithNamedContact } from "@/lib/leads/contacts";
 import { readyForOutreach } from "@/lib/leads/definitions";
 import { isQualified } from "@/lib/qualify/score";
 import { rolePriority } from "@/lib/research/people";
+import { withSourceDate } from "@/lib/source-date";
 import { greetingName } from "./compose";
-import { evidenceTextOf, monthYear } from "./dates";
+import { evidenceTextOf } from "./dates";
+import { pickGeneralSentence, situationOf } from "./general";
 import { buildDraftPrompt, DRAFT_INSTRUCTIONS, selectEvidence, type EvidenceForPrompt } from "./prompt";
 import { produceDraft } from "./produce";
-import { specificEvidenceIds, whyNowEvidenceIds } from "./specific";
-import { emailUse, isRecentlyDated } from "./usable";
+import { openingWhyNow, specificEvidenceIds, whyNowEvidenceIds } from "./specific";
+import { emailUse } from "./usable";
 
-// The model writes three parts; code builds the email and checks each part (see prompt.ts and grounding.ts).
+// The model writes the opening and the offer; code adds the approved general sentence between them
+// (general.ts), builds the email and checks each part (see prompt.ts and grounding.ts).
 const draftSchema = z.object({
   subject: z.string(),
   opening: z.string().describe("One or two sentences about the company, only from the cited facts."),
-  general: z.string().describe("ONE general sentence about brands, not about this company."),
   offer: z.string().describe("What Ledgerwise does (knowledge base only), ending with the 30-minute call question."),
   evidenceIds: z.array(z.number().int()),
 });
@@ -136,18 +138,21 @@ export async function draftFirstEmail(companyId: number, options: { force?: bool
   const stopped = findSuppression(await db.select({ kind: suppressions.kind, value: suppressions.value }).from(suppressions), toEmail, company.domain);
   if (stopped) return { status: "skipped", reason: "This contact or company asked us to stop, so no email is written." };
 
-  const evidenceRows = await db
-    .select({
-      id: evidence.id,
-      category: evidence.category,
-      fact: evidence.fact,
-      quote: evidence.quote,
-      sourceUrl: evidence.sourceUrl,
-      publishedAt: sourcePages.publishedAt,
-    })
-    .from(evidence)
-    .leftJoin(sourcePages, eq(sourcePages.url, evidence.sourceUrl))
-    .where(and(eq(evidence.companyId, companyId), eq(evidence.verified, true)));
+  // A page with no stored date gets the month from its address, if it has one (source-date.ts).
+  const evidenceRows = (
+    await db
+      .select({
+        id: evidence.id,
+        category: evidence.category,
+        fact: evidence.fact,
+        quote: evidence.quote,
+        sourceUrl: evidence.sourceUrl,
+        publishedAt: sourcePages.publishedAt,
+      })
+      .from(evidence)
+      .leftJoin(sourcePages, eq(sourcePages.url, evidence.sourceUrl))
+      .where(and(eq(evidence.companyId, companyId), eq(evidence.verified, true)))
+  ).map(withSourceDate);
   if (evidenceRows.length === 0) return { status: "skipped", reason: "There are no verified facts to write from." };
 
   // Only facts an email may use: the company's own main pages, or a source dated within 24 months
@@ -158,9 +163,10 @@ export async function draftFirstEmail(companyId: number, options: { force?: bool
   // A confirmed reason to write now (hiring, funding, new channel) with a usable date is what the email
   // opens with. Either way the email must rest on a specific fact: what the company sells, or where.
   const whyNowIds = whyNowEvidenceIds(usable, qualification.criteria);
-  const datedWhyNow = new Map(
-    usable.filter((row) => whyNowIds.includes(row.id) && isRecentlyDated(row.publishedAt, now)).map((row) => [row.id, monthYear(row.publishedAt!)]),
-  );
+  const opening = openingWhyNow(usable, qualification.criteria, now);
+  const datedWhyNow = new Map(opening ? [[opening.id, opening.monthYear]] : []);
+  // The general sentence comes from the approved list for that situation, not from the model.
+  const general = pickGeneralSentence(situationOf(opening?.criterion ?? null), companyId);
   const specificIds = specificEvidenceIds(usable, qualification.criteria, company);
   if (specificIds.length === 0) {
     return {
@@ -175,6 +181,7 @@ export async function draftFirstEmail(companyId: number, options: { force?: bool
 
   const produced = await produceDraft({
     greeting: greetingName(contact.name),
+    general,
     context: {
       company: { name: company.name, domain: company.domain },
       // The model sees `selected`, but any fact an email may use is a valid citation.
@@ -196,6 +203,7 @@ export async function draftFirstEmail(companyId: number, options: { force?: bool
           evidence: selected,
           whyNowIds: [...datedWhyNow.keys()],
           knowledgeBase: kb.raw,
+          generalSentence: general,
           today,
           problemsToFix: problems,
         }),

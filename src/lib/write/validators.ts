@@ -106,6 +106,8 @@ export type DraftContext = {
    * their date ("March 2026"). When there is one, the email must open with it, dated.
    */
   datedWhyNow?: Map<number, string>;
+  /** The general sentence code picked from the approved list (general.ts): it needs no word check. */
+  approvedGeneral?: string;
 };
 
 /** The words of the email as a person reads them, without the fixed signature and stop line. */
@@ -221,7 +223,8 @@ function partChecks(draft: DraftToCheck, context: DraftContext, parts: EmailPart
         },
   );
 
-  const general = generalSentenceProblem(parts.general, context.company, citedTexts);
+  // An approved sentence was vetted once, in general.test.ts; any other text is checked here.
+  const general = context.approvedGeneral !== undefined && parts.general === context.approvedGeneral ? null : generalSentenceProblem(parts.general, context.company, citedTexts);
   results.push(general ? { check: "general_is_general", passed: false, detail: general } : { check: "general_is_general", passed: true });
 
   const offerWords = offerProblems(parts.offer, context.knowledgeBase ?? "", citedTexts, context.company);

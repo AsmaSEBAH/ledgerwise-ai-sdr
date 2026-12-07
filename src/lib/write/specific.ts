@@ -6,7 +6,9 @@
 // that something happened recently.
 import type { CriterionJudgment } from "@/lib/db/schema";
 import { WHY_NOW_PHRASES } from "@/lib/qualify/rubric";
+import { monthYear } from "./dates";
 import { isPlatformOnly } from "./grounding";
+import { isRecentlyDated } from "./usable";
 
 /**
  * Facts that are specific to the company and stay true whether or not anything happened lately:
@@ -28,6 +30,26 @@ export function whyNowEvidenceIds(verified: { id: number }[], criteria: Criteria
     .flatMap((item) => item.evidenceIds)
     .filter((id) => stillVerified.has(id));
   return [...new Set(ids)];
+}
+
+/**
+ * The ONE dated reason to write now the email opens with: of the confirmed why-now facts whose source
+ * is dated within 24 months, the most recent (then the lowest id). Code chooses it so the general
+ * sentence can match its situation (general.ts). Null when there is none.
+ */
+export function openingWhyNow(
+  rows: { id: number; publishedAt: Date | null }[],
+  criteria: Criteria,
+  now: Date,
+): { id: number; monthYear: string; criterion: string } | null {
+  const confirmed = new Set(whyNowEvidenceIds(rows, criteria));
+  const dated = rows
+    .filter((row) => confirmed.has(row.id) && isRecentlyDated(row.publishedAt, now))
+    .sort((a, b) => b.publishedAt!.getTime() - a.publishedAt!.getTime() || a.id - b.id);
+  const chosen = dated[0];
+  if (!chosen) return null;
+  const criterion = criteria.find((item) => item.criterion in WHY_NOW_PHRASES && item.verdict === "yes" && item.evidenceIds.includes(chosen.id))!.criterion;
+  return { id: chosen.id, monthYear: monthYear(chosen.publishedAt!), criterion };
 }
 
 /**

@@ -6,6 +6,7 @@ import { companies, contacts, emails, evidence, qualifications, sourcePages, typ
 import { checkWarnings } from "@/lib/leads/present";
 import type { EvidenceItem } from "@/lib/leads/queries";
 import type { Tier } from "@/lib/qualify/score";
+import { withSourceDate } from "@/lib/source-date";
 import { emailUse } from "./usable";
 
 export type ReviewItem = {
@@ -92,7 +93,7 @@ export async function listReviewItems(): Promise<ReviewItem[]> {
           .from(evidence)
           .leftJoin(sourcePages, eq(sourcePages.url, evidence.sourceUrl))
           .where(and(inArray(evidence.id, wanted), eq(evidence.verified, true)));
-  const byId = new Map<number, EvidenceItem>(facts.map((item) => [item.id, item]));
+  const byId = new Map<number, EvidenceItem>(facts.map(withSourceDate).map((item) => [item.id, item]));
   const now = new Date();
 
   return rows.map((row) => ({

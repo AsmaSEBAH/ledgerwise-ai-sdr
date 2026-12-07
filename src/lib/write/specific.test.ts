@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { specificEvidenceIds, whyNowEvidenceIds } from "./specific";
+import { openingWhyNow, specificEvidenceIds, whyNowEvidenceIds } from "./specific";
 
 const company = { name: "Hearth Candles", domain: "hearthcandles.com" };
 const facts = [
@@ -71,5 +71,32 @@ describe("specificEvidenceIds", () => {
     const mindful = { name: "Mindful Nutrition", domain: "mymindfulnutrition.com" };
     const real = [{ id: 30, category: "sales_channels", fact: "Mindful Nutrition sells its products online through its website and at Target stores nationwide." }];
     expect(specificEvidenceIds(real, [], mindful)).toEqual([30]);
+  });
+});
+
+describe("openingWhyNow", () => {
+  const now = new Date("2026-12-07T08:00:00Z");
+  const criteria = [
+    { criterion: "new_channel", verdict: "yes" as const, evidenceIds: [1, 2] },
+    { criterion: "recent_funding", verdict: "yes" as const, evidenceIds: [3] },
+    { criterion: "hiring_finance_ops", verdict: "unknown" as const, evidenceIds: [4] },
+  ];
+
+  // The real Glamazon Beauty case: Target's news page, dated September 2026 by its address.
+  it("chooses the most recent confirmed, dated reason, with its month and situation", () => {
+    const rows = [
+      { id: 1, publishedAt: new Date("2026-09-01T00:00:00Z") },
+      { id: 3, publishedAt: new Date("2026-03-10T00:00:00Z") },
+    ];
+    expect(openingWhyNow(rows, criteria, now)).toEqual({ id: 1, monthYear: "September 2026", criterion: "new_channel" });
+  });
+
+  it("ignores undated, too old and unconfirmed facts", () => {
+    const rows = [
+      { id: 2, publishedAt: null },
+      { id: 3, publishedAt: new Date("2023-01-01T00:00:00Z") },
+      { id: 4, publishedAt: new Date("2026-11-01T00:00:00Z") },
+    ];
+    expect(openingWhyNow(rows, criteria, now)).toBeNull();
   });
 });

@@ -95,6 +95,13 @@ describe("sourceDateLabel: every fact shows how old its source is", () => {
     });
   });
 
+  it("shows only the month when the date came from the page's address, and says so", () => {
+    expect(sourceDateLabel({ publishedAt: new Date("2026-09-01T00:00:00Z"), fetchedAt: new Date("2026-12-06T15:00:00Z"), dateFromAddress: true })).toEqual({
+      text: "published September 2026 (month from the page address)",
+      dated: true,
+    });
+  });
+
   it("still says something when we know nothing", () => {
     expect(sourceDateLabel({ publishedAt: null, fetchedAt: null })).toEqual({ text: "source date unknown", dated: false });
   });

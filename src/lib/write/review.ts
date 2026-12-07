@@ -7,6 +7,7 @@ import { dbSendStore } from "@/lib/email/db-store";
 import { SandboxSender } from "@/lib/email/sandbox-sender";
 import { sendEmail, SendRefusedError } from "@/lib/email/send";
 import { logEvent } from "@/lib/events";
+import { withSourceDate } from "@/lib/source-date";
 import { evidenceTextOf } from "./dates";
 import { specificEvidenceIds } from "./specific";
 import { emailUse } from "./usable";
@@ -40,11 +41,13 @@ async function checksFor(
   body: string,
 ): Promise<CheckResult[]> {
   const db = getDb();
-  const verified = await db
-    .select({ id: evidence.id, category: evidence.category, fact: evidence.fact, quote: evidence.quote, sourceUrl: evidence.sourceUrl, publishedAt: sourcePages.publishedAt })
-    .from(evidence)
-    .leftJoin(sourcePages, eq(sourcePages.url, evidence.sourceUrl))
-    .where(and(eq(evidence.companyId, row.company.id), eq(evidence.verified, true)));
+  const verified = (
+    await db
+      .select({ id: evidence.id, category: evidence.category, fact: evidence.fact, quote: evidence.quote, sourceUrl: evidence.sourceUrl, publishedAt: sourcePages.publishedAt })
+      .from(evidence)
+      .leftJoin(sourcePages, eq(sourcePages.url, evidence.sourceUrl))
+      .where(and(eq(evidence.companyId, row.company.id), eq(evidence.verified, true)))
+  ).map(withSourceDate); // the same dates the draft was written with (source-date.ts)
   // The same rule as for the model: an email may only rest on facts an email may use (usable.ts).
   const now = new Date();
   const usable = verified.filter((item) => emailUse(item, row.company.domain, now).usable);

@@ -89,7 +89,10 @@ export function companyWords(company: { name: string; domain: string }): Set<str
 
 /** The opening may only say what the cited facts say. Returns the words that are not backed, or []. */
 export function openingProblems(opening: string, citedTexts: string[], company: { name: string; domain: string }): string[] {
-  return unsupportedWords(opening, citedTexts, companyWords(company));
+  // A source's site name may be written as words: "dailyovation.com" is "Daily Ovation" (a real
+  // Kosterina draft was refused for it). A word counts when it is part of a cited source's name.
+  const sites = citedTexts.flatMap((text) => [...text.matchAll(/Source: ([\w.-]+)\./g)].map((match) => match[1].toLowerCase().replace(/\.[a-z]+$/, "")));
+  return unsupportedWords(opening, citedTexts, companyWords(company)).filter((word) => !(word.length >= 3 && sites.some((site) => site.includes(word))));
 }
 
 const GENERAL_SUBJECTS = /\b(?:brands?|businesses|companies|sellers|founders|teams|shops|stores|retailers|owners)\b/i;
@@ -113,7 +116,10 @@ const SITUATION_WORDS = new Set(
   ).split(" "),
 );
 
-/** Why the general sentence is not general, or null when it is fine. */
+/**
+ * Why a general sentence is not general, or null when it is fine. Code now picks the sentence from an
+ * approved list (general.ts); this check vets that list in its tests.
+ */
 export function generalSentenceProblem(sentence: string, company: { name: string; domain: string }, citedTexts: string[] = []): string | null {
   const text = sentence.trim();
   if (!text) return "The general sentence is missing.";
@@ -128,7 +134,7 @@ export function generalSentenceProblem(sentence: string, company: { name: string
   const cited = stemsOf(citedTexts);
   const situations = wordsOf(text).filter((word) => SITUATION_WORDS.has(word) && !cited.has(stem(word)) && !cited.has(word));
   if (situations.length > 0) {
-    return `The general sentence mentions ${situations.map((word) => `"${word}"`).join(", ")}, but no cited fact is about that, so it suggests ${company.name} is doing it. Write about the situation in the opening (for example, brands that sell many products), or cite the fact.`;
+    return `The general sentence mentions ${situations.map((word) => `"${word}"`).join(", ")}, but no cited fact is about that, so it suggests ${company.name} is doing it. Write about the situation in the opening, or cite the fact.`;
   }
   return null;
 }

@@ -43,9 +43,21 @@ describe("buildDraftPrompt", () => {
     evidence: [item(10, "products", { publishedAt: new Date("2026-11-01T00:00:00Z") })],
     whyNowIds: [] as number[],
     knowledgeBase: "- K1. Ledgerwise is a US bookkeeping firm.",
+    generalSentence: "Brands that add a new sales channel often find month-end gets harder to close.",
     today: "2026-12-06",
     problemsToFix: null,
   };
+
+  it("tells the model the approved general sentence that follows its opening", () => {
+    expect(buildDraftPrompt(base)).toContain('right after your opening: "Brands that add a new sales channel often find month-end gets harder to close."');
+  });
+
+  it("gives only the month when the date came from the page's address (no made-up day)", () => {
+    const fromAddress = item(11, "expansion", { publishedAt: new Date("2026-09-01T00:00:00Z"), dateFromAddress: true });
+    const prompt = buildDraftPrompt({ ...base, evidence: [fromAddress] });
+    expect(prompt).toContain("Source date: September 2026");
+    expect(prompt).not.toContain("2026-09-01");
+  });
 
   it("gives every fact its id, its source and its date, inside an untrusted block", () => {
     const prompt = buildDraftPrompt(base);
@@ -100,6 +112,7 @@ describe("dates in the prompt", () => {
     contact: null,
     whyNowIds: [] as number[],
     knowledgeBase: "- K1. Ledgerwise is a US bookkeeping firm.",
+    generalSentence: "Brands that add a new sales channel often find month-end gets harder to close.",
     today: "2026-12-06",
     problemsToFix: null,
   };

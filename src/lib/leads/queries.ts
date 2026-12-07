@@ -8,6 +8,7 @@ import type { Tier } from "@/lib/qualify/score";
 import { hasNamedContact } from "./contacts";
 import type { LeadTab } from "./definitions";
 import { checkWarnings, whyNowChips } from "./present";
+import { withSourceDate } from "@/lib/source-date";
 import { emailUse } from "@/lib/write/usable";
 
 // Data for the Leads pages. Two rules hold for every function here:
@@ -134,6 +135,8 @@ export type EvidenceItem = {
   publishedAt: Date | null;
   /** When we read the page: the fallback date to show when the page has none. */
   fetchedAt: Date | null;
+  /** True when only the month is known, read from the page's address (source-date.ts). */
+  dateFromAddress?: boolean;
   /** Why a first email may not use this fact (an undated article, a source over 24 months old), or absent. */
   notForEmails?: string;
 };
@@ -176,21 +179,23 @@ export async function getLead(id: number): Promise<LeadDetail | null> {
     .limit(1);
   if (!company) return null;
 
-  const items = await db
-    .select({
-      id: evidence.id,
-      category: evidence.category,
-      fact: evidence.fact,
-      quote: evidence.quote,
-      sourceUrl: evidence.sourceUrl,
-      sourceTitle: evidence.sourceTitle,
-      publishedAt: sourcePages.publishedAt,
-      fetchedAt: sourcePages.fetchedAt,
-    })
-    .from(evidence)
-    .leftJoin(sourcePages, eq(sourcePages.url, evidence.sourceUrl))
-    .where(and(eq(evidence.companyId, id), eq(evidence.verified, true)))
-    .orderBy(evidence.id);
+  const items = (
+    await db
+      .select({
+        id: evidence.id,
+        category: evidence.category,
+        fact: evidence.fact,
+        quote: evidence.quote,
+        sourceUrl: evidence.sourceUrl,
+        sourceTitle: evidence.sourceTitle,
+        publishedAt: sourcePages.publishedAt,
+        fetchedAt: sourcePages.fetchedAt,
+      })
+      .from(evidence)
+      .leftJoin(sourcePages, eq(sourcePages.url, evidence.sourceUrl))
+      .where(and(eq(evidence.companyId, id), eq(evidence.verified, true)))
+      .orderBy(evidence.id)
+  ).map(withSourceDate); // no stored date: the month in the page's address, if any (source-date.ts)
 
   const now = new Date();
   const people = await db
