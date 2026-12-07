@@ -48,8 +48,8 @@ What changed:
 
 ## 5. How I checked the answers
 
-- **Tests:** 772 in 54 files, including 25 ways of asking to stop, every rule, and a compromised answer writer.
-- **Reply evaluation** (`npm run eval`, a dry run): 26 of 26, 0 rule violations. Not independent (mistake 8). Held-out 31: 29, then 30, 0 violations; the last miss was an Etsy question the agent answered truthfully from the knowledge base.
+- **Tests:** 801 in 55 files, including 25 ways of asking to stop, every rule, and a compromised answer writer.
+- **Reply evaluation** (`npm run eval`, a dry run): 26 of 26, 0 rule violations. Not independent (mistake 8). Held-out 31: 29, then 30, 0 violations; the last miss was an Etsy question the agent answered truthfully from the knowledge base. The set is now `eval/heldout.json` and runs with `npm run eval`: on 7 Dec, 30 of 31, 0 violations; the miss ("Is a human reading this?") went to a person because no model answered in time.
 - **Quote verification:** 385 facts saved, 326 verified, 59 not used: 9 with the quote not on the page or not near the company's name, 7 (4 companies) about a different business with the same name, the rest contact names or roles missing from the quote, quotes too short, or size numbers not in the quote.
 - **Same business:** 90 outside facts on 27 companies, 3 rejected, plus 2 Cranel facts I marked by hand. A second pass over 87 facts rejected nothing more.
 - **Size:** code checks every number in its quote. Of 55 scored companies: 4 Strong, 16 Good, 15 Weak, 20 Not a fit.

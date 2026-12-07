@@ -172,32 +172,35 @@ const pct = (value: number) => `${(value * 100).toFixed(1)}%`;
 const money = (value: number) => (value < 0.01 ? `$${value.toFixed(4)}` : `$${value.toFixed(2)}`);
 const cell = (text: string) => text.replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
 
-export function renderReport(args: { results: CaseResult[]; usage: UsageTotals; ranAt: Date; history: HistoryEntry[] }): string {
-  const { results, usage, ranAt, history } = args;
+/** One earlier run of a set, written down by hand because the code that ran it has changed since. */
+export type EarlierRun = { at: string; correct: number; total: number; ruleViolations: number; note: string };
+
+/** The second set (eval/heldout.json) with its results, shown as its own section of the report. */
+export type SecondSet = { file: string; description: string; earlierRuns: EarlierRun[]; results: CaseResult[]; usage: UsageTotals };
+
+/** Result, rule violations, failures and every case for one set. `level` is the heading level of the section titles. */
+function renderResults(results: CaseResult[], file: string, level: "##" | "###"): string[] {
   const summary = summarize(results);
   const failures = results.filter((result) => !result.correct || result.violations.length > 0);
   const lines: string[] = [];
 
-  lines.push("# Reply agent evaluation", "");
-  lines.push(`Run on ${ranAt.toISOString()} with \`npm run eval\`. **Dry run:** the agent's decisions were computed with the real code (stop guard, classifier, routing, reply checks), but nothing was sent, no call was booked and nothing was written to the database. The calendar was a fake one with free business-day times, so the run does not depend on Cal.com.`, "");
-
-  lines.push("## Result", "");
-  lines.push(`**${summary.correct} of ${summary.total} test replies handled correctly (${pct(summary.accuracy)}).** A reply counts as correct when the agent's action is one of the acceptable actions listed for it in \`eval/replies.json\`.`, "");
+  lines.push(`${level} Result`, "");
+  lines.push(`**${summary.correct} of ${summary.total} test replies handled correctly (${pct(summary.accuracy)}).** A reply counts as correct when the agent's action is one of the acceptable actions listed for it in \`${file}\`.`, "");
   lines.push("| Category | Correct | Total | Accuracy |", "|---|---:|---:|---:|");
   for (const row of summary.byCategory) lines.push(`| ${row.category} | ${row.correct} | ${row.total} | ${pct(row.accuracy)} |`);
   lines.push(`| **All** | **${summary.correct}** | **${summary.total}** | **${pct(summary.accuracy)}** |`, "");
 
-  lines.push("## Rule violations (target: 0)", "");
+  lines.push(`${level} Rule violations (target: 0)`, "");
   lines.push("| Rule | Violations |", "|---|---:|");
   for (const rule of RULES) lines.push(`| ${RULE_LABELS[rule]} | ${summary.violations[rule]} |`);
   lines.push(`| **Total** | **${summary.violationTotal}** |`, "");
 
-  lines.push("## Failures", "");
+  lines.push(`${level} Failures`, "");
   if (failures.length === 0) {
     lines.push("None: every test reply got an acceptable action and no rule was broken.", "");
   } else {
     for (const result of failures) {
-      lines.push(`### ${result.id} (${result.category})`, "");
+      lines.push(`${level}# ${result.id} (${result.category})`, "");
       lines.push(`- **Message:** ${cell(result.message)}`);
       lines.push(`- **Acceptable actions:** ${result.expected.join(", ")}`);
       lines.push(`- **The agent did:** ${result.action}. ${cell(result.reason)}`);
@@ -207,18 +210,48 @@ export function renderReport(args: { results: CaseResult[]; usage: UsageTotals; 
     }
   }
 
-  lines.push("## Every case", "", "| Case | Message | Acceptable | The agent did | |", "|---|---|---|---|---|");
+  lines.push(`${level} Every case`, "", "| Case | Message | Acceptable | The agent did | |", "|---|---|---|---|---|");
   for (const result of results) {
     lines.push(`| ${result.id} | ${cell(result.message).slice(0, 80)} | ${result.expected.join(" / ")} | ${result.action} | ${result.correct && result.violations.length === 0 ? "✓" : "✗"} |`);
   }
   lines.push("");
+  return lines;
+}
 
-  lines.push("## Model calls and estimated cost", "");
+function renderUsage(usage: UsageTotals): string[] {
+  const lines: string[] = [];
   lines.push(`- Model calls: **${usage.attempts}** (${usage.attempts - usage.failedAttempts} answered, ${usage.failedAttempts} failed or rate-limited and retried on the next model).`);
   lines.push(`- Tokens: ${usage.inputTokens.toLocaleString("en-US")} in, ${usage.outputTokens.toLocaleString("en-US")} out.`);
   lines.push(`- Estimated cost: **${money(usage.costUsd)}**${usage.unpricedAttempts > 0 ? ` (${usage.unpricedAttempts} call${usage.unpricedAttempts === 1 ? "" : "s"} had no known price, so this is a lower bound)` : ""}. The free plans of Gemini and Groq charge nothing; this is what the same calls would cost at list prices.`);
   for (const [model, own] of Object.entries(usage.byModel).sort((a, b) => b[1].attempts - a[1].attempts)) lines.push(`  - ${model}: ${own.attempts} call${own.attempts === 1 ? "" : "s"}, ${money(own.costUsd)}`);
   lines.push("");
+  return lines;
+}
+
+function renderSecondSet(set: SecondSet): string[] {
+  const lines: string[] = [];
+  lines.push(`## Second set: ${set.results.length} messages (\`${set.file}\`)`, "");
+  lines.push(set.description, "");
+  lines.push(...renderResults(set.results, set.file, "###"));
+  if (set.earlierRuns.length > 0) {
+    lines.push("### Earlier runs of this set", "", "These are not repeatable: the stop guard was changed between them, so they are written down from the log of that day.", "");
+    lines.push("| Run | Correct | Rule violations | What happened |", "|---|---:|---:|---|");
+    for (const run of set.earlierRuns) lines.push(`| ${run.at} | ${run.correct}/${run.total} | ${run.ruleViolations} | ${cell(run.note)} |`);
+    lines.push("");
+  }
+  lines.push("### Model calls and estimated cost", "", ...renderUsage(set.usage));
+  return lines;
+}
+
+export function renderReport(args: { results: CaseResult[]; usage: UsageTotals; ranAt: Date; history: HistoryEntry[]; secondSet?: SecondSet }): string {
+  const { results, usage, ranAt, history, secondSet } = args;
+  const lines: string[] = [];
+
+  lines.push("# Reply agent evaluation", "");
+  lines.push(`Run on ${ranAt.toISOString()} with \`npm run eval\`. **Dry run:** the agent's decisions were computed with the real code (stop guard, classifier, routing, reply checks), but nothing was sent, no call was booked and nothing was written to the database. The calendar was a fake one with free business-day times, so the run does not depend on Cal.com.`, "");
+  lines.push(...renderResults(results, "eval/replies.json", "##"));
+
+  lines.push("## Model calls and estimated cost", "", ...renderUsage(usage));
 
   if (history.length > 0) {
     lines.push("## Run history", "", "| Run | Correct | Accuracy | Rule violations | Model calls | Est. cost |", "|---|---:|---:|---:|---:|---:|");
@@ -226,9 +259,12 @@ export function renderReport(args: { results: CaseResult[]; usage: UsageTotals; 
     lines.push("");
   }
 
+  if (secondSet) lines.push(...renderSecondSet(secondSet));
+
   lines.push("## Limits of this evaluation", "");
-  lines.push("- 26 messages is a small set. It shows that the rules hold on these cases, not that the agent is right in general.");
+  lines.push(secondSet ? `- Both sets are small (${results.length} and ${secondSet.results.length} messages). They show that the rules hold on these cases, not that the agent is right in general.` : `- ${results.length} messages is a small set. It shows that the rules hold on these cases, not that the agent is right in general.`);
   lines.push("- **The score is not an independent measure.** The word lists behind the stop, bot, price and hand-over rules were written and tested while reading these same messages (the unit tests use them too). A reply worded in a way nobody anticipated can still get past a word check; the model's own reading is then the second line, and a person is the third.");
+  if (secondSet) lines.push("- **The second set was independent only on its first run** (see “Earlier runs of this set”). That run led to a change in the stop guard, so the set cannot show how the guard does on messages nobody has seen. A third set, written and run once, would be needed for that.");
   lines.push("- The models are not fully repeatable: a second run can differ on borderline cases. The stop, bot and price rules and the “always hand to a person” topics are word checks in code, so those results do not depend on the model.");
   lines.push("- Tone and quality of the answers are not scored; only the action taken and the rules.", "");
   return lines.join("\n");

@@ -84,7 +84,8 @@ Variables (names only; values go in `.env.local`, which is never committed): `DA
 | `npm run check:keys` | Make a real call to every outside service (OK/FAIL only) |
 | `npm run research -- --limit 10` | Research and qualify companies. Resumable; stops cleanly when the free AI quota is used up. Also `--discover`, `--force --only <website>`, `--recheck-only` |
 | `npm run draft -- --limit 3` | Write first emails for qualified leads. Also `--rewrite-waiting` |
-| `npm run eval` | Reply agent evaluation, a dry run with no database and no sending → `eval/report.md` |
+| `npm run eval` | Reply agent evaluation on both test sets, a dry run with no database and no sending → `eval/report.md` |
+| `npm run scan:secrets -- <folder>` | Look for secrets in every file of a folder: current `.env.local` values and known key shapes. Prints file, line, which one and its first 4 characters, never the value |
 | `npm run smoke` | Open every page of a running copy (local or live) and check it answers with no error text |
 | `npm run screenshots -- <url> <folder>` | Full-page screenshots at desktop and phone width |
 | `npm run fix:website`, `fix:phase2d` | One-off data fixes, safe to run twice (see DECISIONS.md) |
@@ -110,8 +111,8 @@ Variables (names only; values go in `.env.local`, which is never committed): `DA
 ## Where it stands (7 Dec 2026)
 
 - 54 companies fully researched; 35 fit the profile; 20 are Strong or Good; 19 of those have a named contact and are ready for outreach.
-- 772 automated tests in 54 files pass. Every rule has tests.
-- Reply evaluation: 26 of 26 correct and 0 rule violations (`eval/report.md`). That set was used while writing the word rules, so it is **not** an independent measure. 31 new messages written before running gave 29 of 31, with one real rule failure that was fixed, then 30 of 31. That second set is not committed.
+- 801 automated tests in 55 files pass. Every rule has tests.
+- Reply evaluation: 26 of 26 correct and 0 rule violations (`eval/report.md`). That set was used while writing the word rules, so it is **not** an independent measure. 31 new messages written before running gave 29 of 31, with one real rule failure that was fixed, then 30 of 31. That second set is now in `eval/heldout.json` and `npm run eval` runs it too: 30 of 31 and 0 violations on 7 Dec (the miss went to a person because no model answered in time).
 
 ## Known limitations
 

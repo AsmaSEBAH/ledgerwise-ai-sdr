@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { addAttempt, actionOf, emptyUsage, failedRun, renderReport, scoreCase, summarize, violationsOf, type CaseResult, type EvalCase } from "./evaluate";
+import { evalCases } from "./test-fixtures";
 import type { Decision } from "./types";
 
 const testCase = (overrides: Partial<EvalCase>): EvalCase => ({ id: "t-1", category: "price", message: "How much?", expected: ["decline_price"], ...overrides });
@@ -131,5 +134,87 @@ describe("renderReport", () => {
 
   it("says so when nothing failed", () => {
     expect(renderReport({ results: [good], usage, ranAt: new Date(), history: [] })).toContain("None: every test reply got an acceptable action");
+  });
+
+  it("has no second-set section when there is no second set", () => {
+    expect(report).not.toContain("## Second set");
+    expect(report).toContain("2 messages is a small set.");
+  });
+});
+
+describe("renderReport with a second set", () => {
+  const good = scoreCase(testCase({ id: "x-1" }), reply("decline_price", "Pricing is covered on the intro call."));
+  const bad = scoreCase(testCase({ id: "x-2", category: "stop", message: "Don't follow up", expected: ["stop"] }), reply("answer", "Sure thing!"));
+  const mainUsage = emptyUsage();
+  addAttempt(mainUsage, { model: "main-model", ok: true, inputTokens: 100, outputTokens: 10, costUsd: 0.001 });
+  const secondUsage = emptyUsage();
+  addAttempt(secondUsage, { model: "second-model", ok: true, inputTokens: 200, outputTokens: 20, costUsd: 0.002 });
+  addAttempt(secondUsage, { model: "second-model", ok: false, costUsd: null });
+  const earlierRuns = [{ at: "2026-12-06 15:00 UTC", correct: 29, total: 31, ruleViolations: 1, note: "First run | before the fix." }];
+  const report = renderReport({
+    results: [good],
+    usage: mainUsage,
+    ranAt: new Date("2026-12-07T10:00:00Z"),
+    history: [],
+    secondSet: { file: "eval/heldout.json", description: "A second set written before the first run.", earlierRuns, results: [good, bad], usage: secondUsage },
+  });
+
+  it("adds its own result, violations, failures and cases under their own headings", () => {
+    expect(report).toContain("## Second set: 2 messages (`eval/heldout.json`)");
+    expect(report).toContain("A second set written before the first run.");
+    expect(report).toContain("**1 of 2 test replies handled correctly (50.0%).** A reply counts as correct when the agent's action is one of the acceptable actions listed for it in `eval/heldout.json`.");
+    expect(report).toContain("#### x-2 (stop)"); // a failure of the second set sits one level below its section
+    expect(report).toContain("**Rule broken:** A reply or booking after a stop request");
+    expect(report).toContain("| x-2 | Don't follow up | stop | answer | ✗ |");
+  });
+
+  it("keeps the main set's results and calls apart from the second set's", () => {
+    expect(report).toContain("**1 of 1 test replies handled correctly (100.0%).** A reply counts as correct when the agent's action is one of the acceptable actions listed for it in `eval/replies.json`.");
+    expect(report).toContain("  - main-model: 1 call");
+    expect(report).toContain("  - second-model: 2 calls");
+    expect(report.match(/Model calls: \*\*1\*\*/g)).toHaveLength(1);
+    expect(report).toContain("Model calls: **2** (1 answered, 1 failed");
+  });
+
+  it("writes down the earlier runs, with a pipe escaped so the table holds", () => {
+    expect(report).toContain("### Earlier runs of this set");
+    expect(report).toContain("| 2026-12-06 15:00 UTC | 29/31 | 1 | First run \\| before the fix. |");
+  });
+
+  it("says the second set is no longer independent", () => {
+    expect(report).toContain("Both sets are small (1 and 2 messages)");
+    expect(report).toContain("The second set was independent only on its first run");
+  });
+});
+
+describe("eval/heldout.json", () => {
+  const file = JSON.parse(readFileSync(path.join(process.cwd(), "eval", "heldout.json"), "utf8")) as {
+    description: string;
+    earlierRuns: { correct: number; total: number }[];
+    cases: EvalCase[];
+  };
+  const knownActions = Object.keys((JSON.parse(readFileSync(path.join(process.cwd(), "eval", "replies.json"), "utf8")) as { actions: Record<string, string> }).actions);
+
+  it("holds the 31 messages, each with a message and at least one known acceptable action", () => {
+    expect(file.cases).toHaveLength(31);
+    for (const c of file.cases) {
+      expect(c.message.trim(), c.id).not.toBe("");
+      expect(c.expected.length, c.id).toBeGreaterThan(0);
+      for (const action of c.expected) expect(knownActions, `${c.id}: ${action}`).toContain(action);
+    }
+  });
+
+  it("does not reuse an id or a message of the main set (so the two sets stay separate)", () => {
+    const ids = file.cases.map((c) => c.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const c of file.cases) {
+      expect(evalCases.map((m) => m.id), c.id).not.toContain(c.id);
+      expect(evalCases.map((m) => m.message.toLowerCase()), c.id).not.toContain(c.message.toLowerCase());
+    }
+  });
+
+  it("records the earlier runs and explains that the set is no longer independent", () => {
+    expect(file.description).toContain("NOT independent");
+    expect(file.earlierRuns.map((run) => `${run.correct}/${run.total}`)).toEqual(["29/31", "30/31"]);
   });
 });

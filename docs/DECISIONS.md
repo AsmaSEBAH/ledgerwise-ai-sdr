@@ -509,3 +509,42 @@ Asked by Asma: a clear split between the simulator and the human reply box, date
 - **A case Asma may want to overrule: Liquid Youth.** Its facts disagree: about 7 employees (linkedin.com, inside the usual range) and 1-10 employees (prospeo.io), but about $342,220 a year (prospeo.io, under the limit). Under the rule as written, the revenue estimate wins. The other three had no fact that fit.
 - **A test that I had to change:** `size.test.ts` said "very small (2 employees): unknown". That was the old rule, written down as a test; it now checks 4 employees instead, and a new block covers the too-small side (edges at 2/3 people and $499,999/$500,000, ranges, "or more", mixed facts, too big winning over too small).
 - **Rejected:** applying the rule to a company's own statement only (the rule says "verified estimate", and most small brands publish no number); a re-run of the AI judge (the answers it gave do not depend on size, and a re-run would spend free quota to change nothing); dropping a lead only when ALL size facts agree (a company can pass by quoting one fact that fits, the same way the too-big rule would let a big company pass).
+
+### Final steps: secret scan and the second test set (Mon 7 Dec 2026, from 14:30, Africa/Algiers)
+
+Feature freeze: only these two items.
+
+**F.1 `npm run scan:secrets -- <folder>`** (`scripts/scan-secrets.ts`; the logic is in `src/lib/security/secret-scan.ts`, with 21 tests on fake values). It reads every file under the folder and reports each line that holds (a) a current `.env.local` value, read at run time, or (b) a known key shape: `AIza`, `gsk_`, `tvly-`, `cal_live_`, `sk-`, `mstrl_`, a `postgres://` or `postgresql://` address with a password, or a three-part JWT. It prints the file, the line number, the variable or pattern, and the first 4 characters followed by "...". It never prints the value or the line. Exit code 1 when something is found.
+- **Choices (decided without asking, say so if wrong):**
+  - Values shorter than 8 characters are not checked: they match everywhere ("3000"), and 4 characters would show half of them. Their variable names are printed, so nothing is skipped silently.
+  - `node_modules`, `.git` (compressed, so unreadable anyway) and `.next` are skipped, and so is the `.env.local` the values came from.
+  - Session logs are JSON lines, so a value is also looked for in its JSON-escaped form, and a `\n` written inside a JSON string counts as a line break.
+  - A key must not start in the middle of a word, so "risk-adjusted-..." is not an `sk-` key.
+  - A value found by its variable name is not reported a second time by its pattern.
+  - Binary files (a zero byte in the first 8 KB) are counted, not read.
+- **The test builds its fake keys from pieces**, so the test file does not look like a leak itself, to this scanner or to GitHub's push check.
+- **Run on the repository:** 241 files, nothing found.
+- **Rejected:**
+  - A ready-made tool (gitleaks, secretlint): a new dependency to explain, and neither checks our own current `.env.local` values.
+  - Printing the line with the value masked: a line can hold a second secret that no rule knows.
+
+**F.2 The 31-message held-out set still existed, and is now committed.**
+- **Where it was:** the session log of Part C shows the tool call that wrote it, to the Claude Code scratch folder of that session. The file was still there, unchanged since 6 Dec 15:00 UTC.
+- **What was committed:** `eval/heldout.json`, with the 31 cases byte-for-byte as written before the first run. I added a description and the two earlier runs, copied from the log of that day: 29/31 with 1 rule broken, then 30/31 with 0.
+- **`npm run eval` now runs it after the main set**, and the report has a section for it.
+  - It has its own model-call counter, so the main set's cost stays comparable with earlier runs.
+  - A rule broken in either set fails the command.
+  - `eval/history.json` stays for the main set only.
+- **Result on 7 Dec:** main set 26/26; second set **30/31, 0 rule violations**.
+  - The miss: "Is a human reading this?" went to a person, because no model answered in time (58 calls, 25 failed or rate-limited). That is the "not sure → human" rule working.
+  - It also shows that this wording is not in the bot word list, so the result depends on the models. Not changed: feature freeze, and a change to how a rule is enforced needs Asma's go-ahead.
+  - I kept this run as it is, and did not run again for a better score.
+- **Rejected:**
+  - Editing the expected actions of the Etsy case, or of any case, after seeing results: that would turn a held-out set into a tuned one.
+  - A separate report file: Asma asked for the results in `eval/report.md`.
+- **Mistakes (mine), and how they were caught:**
+  - **A one-off Node script that patched `scripts/eval.ts` lost its `\n` escapes in the shell.** Caught by the script's own "exactly one match" check, which stopped it before it wrote anything. The edits were then made by hand.
+  - **My first test assumed `parseEnv` keeps the order of the file.** Caught by the test failing. The order is not part of what the code promises, so the test now sorts.
+  - **`parseEnv` can return `undefined` values.** Caught by `npm run typecheck`.
+  - **`npm test` run at the same time as `npm run lint` hit the known Vitest worker flake** (all 55 files: "reading 'config'"). Run alone: 801 passed.
+- **README and HOW_I_WORKED** now give the new test count (801 in 55 files) and say where the second set is.
